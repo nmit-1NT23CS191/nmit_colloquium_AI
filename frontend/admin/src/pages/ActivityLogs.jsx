@@ -1,18 +1,19 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { getAuthHeaders } from '../utils/authHeaders';
 
-export default function ActivityLogs() {
+export default function ActivityLogs({ auth }) {
   const [logs, setLogs] = useState([]);
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
     fetchLogs();
-  }, []);
+  }, [auth?.role, auth?.user]);
 
   const fetchLogs = async () => {
     try {
       const res = await axios.get('http://localhost:8000/logs', {
-        headers: { role: 'admin' }
+        headers: getAuthHeaders(auth)
       });
       setLogs(res.data);
     } catch (e) {

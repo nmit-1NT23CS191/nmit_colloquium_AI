@@ -1,0 +1,74 @@
+version: '3.8'
+
+services:
+  # MongoDB for structured events, documents, and application records
+  mongodb:
+    image: mongo:7.0
+    container_name: nmit_colloquium_mongodb
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:27017:27017"
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - nmit_network
+
+  # Qdrant Vector Database for high-speed dense vector search & filtering
+  qdrant:
+    image: qdrant/qdrant:v1.9.0
+    container_name: nmit_colloquium_qdrant
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:6333:6333"
+      - "127.0.0.1:6334:6334"
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - nmit_network
+
+  # FastAPI Backend with Advanced RAG Pipeline
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: nmit_colloquium_backend
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8000:8000"
+    environment:
+      - MONGODB_URI=mongodb://mongodb:27017
+      - MONGODB_DATABASE=Colloquium_ai
+      - QDRANT_URL=http://qdrant:6333
+      - QDRANT_COLLECTION=colloquium_chunks
+      - EMBEDDING_DIMENSION=768
+      - OLLAMA_BASE_URL=http://host.docker.internal:11434
+      - OLLAMA_MODEL=qwen2.5:1.5b
+      - OLLAMA_EMBED_MODEL=nomic-embed-text
+      - CAMPUS_TIMEZONE=Asia/Kolkata
+      - RETRIEVAL_TOP_K=5
+      - DENSE_TOP_K=15
+      - KEYWORD_TOP_K=15
+      - RRF_K=60
+      - DENSE_WEIGHT=0.60
+      - KEYWORD_WEIGHT=0.40
+      - SEMANTIC_THRESHOLD=0.35
+      - CACHE_TTL_SECONDS=300
+    volumes:
+      - ./uploads:/app/uploads
+    depends_on:
+      - mongodb
+      - qdrant
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - nmit_network
+
+volumes:
+  mongodb_data:
+    driver: local
+  qdrant_data:
+    driver: local
+
+networks:
+  nmit_network:
+    driver: bridge

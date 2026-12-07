@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
+import { getAuthHeaders } from '../utils/authHeaders';
 
 const KPI = ({ label, value, sub, icon, color }) => (
   <div className="card p-6 flex items-start gap-4 transition-all duration-300 hover:border-indigo-500/30">
@@ -14,11 +15,16 @@ const KPI = ({ label, value, sub, icon, color }) => (
   </div>
 );
 
-export default function Dashboard() {
+export default function Dashboard({ auth }) {
   const [events, setEvents] = useState([]);
+  const [vectorStatus, setVectorStatus] = useState(null);
+  const [syncing, setSyncing] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  useEffect(() => { fetchEvents(); }, []);
+  useEffect(() => { 
+    fetchEvents(); 
+    fetchVectorStatus();
+  }, []);
 
   const fetchEvents = async () => {
     try {
@@ -29,6 +35,33 @@ export default function Dashboard() {
       setEvents([]);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchVectorStatus = async () => {
+    try {
+      const res = await axios.get('http://localhost:8000/admin/vector-status', {
+        headers: getAuthHeaders(auth)
+      });
+      setVectorStatus(res.data);
+    } catch (e) {
+      console.error("Vector status error:", e);
+    }
+  };
+
+  const handleRebuildVectors = async () => {
+    setSyncing(true);
+    try {
+      await axios.post('http://localhost:8000/admin/rebuild-embeddings?force=true', {}, {
+        headers: getAuthHeaders(auth)
+      });
+      await fetchVectorStatus();
+      alert("Vector embeddings successfully rebuilt and synchronized!");
+    } catch (e) {
+      console.error("Vector rebuild error:", e);
+      alert("Failed to rebuild vector embeddings.");
+    } finally {
+      setSyncing(false);
     }
   };
 
@@ -108,6 +141,43 @@ export default function Dashboard() {
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
         {kpis.map((k, i) => <KPI key={i} {...k} />)}
       </div>
+
+      {/* RAG & Vector Search Status Card */}
+      {vectorStatus && (
+        <div className="card p-6 bg-gradient-to-r from-indigo-900/5 via-violet-900/5 to-purple-900/5 border border-indigo-500/20 rounded-2xl shadow-sm">
+          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
+                <h3 className="text-base font-bold text-text-main">Qdrant Vector Database & Advanced Hybrid RAG</h3>
+                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
+                  {vectorStatus.qdrant?.healthy ? 'Active' : 'Offline'}
+                </span>
+              </div>
+              <p className="text-xs text-muted font-medium mt-1">
+                Vector Store: <strong className="text-indigo-600 dark:text-indigo-400">{vectorStatus.qdrant?.collection || 'colloquium_chunks'}</strong> ({vectorStatus.embedding_dimension}-dim) · Qdrant Points: <strong>{vectorStatus.qdrant?.points_count || vectorStatus.indexed_events}</strong> · BM25 Chunks: <strong>{vectorStatus.bm25_indexed_chunks || 0}</strong> · Cache Size: <strong>{vectorStatus.cache_stats?.size || 0}</strong>
+              </p>
+            </div>
+            <button
+              onClick={handleRebuildVectors}
+              disabled={syncing}
+              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white text-xs font-bold rounded-xl transition-all shadow-md flex items-center gap-2 shrink-0"
+            >
+              {syncing ? (
+                <>
+                  <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
+                  <span>Reindexing Qdrant...</span>
+                </>
+              ) : (
+                <>
+                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
+                  <span>Reindex Qdrant Vectors</span>
+                </>
+              )}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Upcoming Events Container */}
       <div className="card border-none shadow-xl shadow-indigo-600/5">

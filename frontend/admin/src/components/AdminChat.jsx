@@ -1,31 +1,93 @@
 import React, { useState, useRef, useEffect } from 'react';
-import axios from 'axios';
-const renderMarkdown = (text) => {
-  return text.split('\n').map((line, li) => {
-    const parts = [];
-    const regex = /\*\*(.+?)\*\*|\*(.+?)\*/g;
-    let last = 0;
-    let match;
-    while ((match = regex.exec(line)) !== null) {
-      if (match.index > last) parts.push(line.slice(last, match.index));
-      if (match[1] !== undefined) parts.push(<strong key={match.index}>{match[1]}</strong>);
-      else if (match[2] !== undefined) parts.push(<em key={match.index}>{match[2]}</em>);
-      last = regex.lastIndex;
+import { getAuthHeaders } from '../utils/authHeaders';
+
+const QUICK_PROMPTS = [
+  'Which department has the most events?',
+  'Summary of all events',
+  'List uploaded files',
+  'Who are all the speakers?',
+];
+const renderInline = (line) => {
+  const parts = [];
+  const regex = /\[(.+?)\]\((https?:\/\/[^\)]+)\)|\*\*(.+?)\*\*|\*(.+?)\*|`([^`]+)`/g;
+  let last = 0;
+  let match;
+  while ((match = regex.exec(line)) !== null) {
+    if (match.index > last) parts.push(line.slice(last, match.index));
+    if (match[1] !== undefined && match[2] !== undefined) {
+      const safeHref = match[2].includes(' ') ? encodeURI(match[2]) : match[2];
+      parts.push(
+        <a
+          key={match.index}
+          href={safeHref}
+          target="_blank"
+          rel="noopener noreferrer"
+          className="text-indigo-600 dark:text-indigo-400 font-semibold hover:underline inline-flex items-center gap-1"
+        >
+          {match[1].replace(/\*\*/g, '')}
+          <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" className="inline opacity-70 shrink-0"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        </a>
+      );
+    } else if (match[3] !== undefined) {
+      parts.push(<strong key={match.index} className="font-semibold text-slate-900 dark:text-white">{match[3]}</strong>);
+    } else if (match[4] !== undefined) {
+      parts.push(<em key={match.index}>{match[4]}</em>);
+    } else if (match[5] !== undefined) {
+      parts.push(<code key={match.index} className="px-1.5 py-0.5 rounded text-[11px] bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 font-mono">{match[5]}</code>);
     }
-    if (last < line.length) parts.push(line.slice(last));
+    last = regex.lastIndex;
+  }
+  if (last < line.length) parts.push(line.slice(last));
+  return parts;
+};
+
+const renderMarkdown = (text) => {
+  if (!text) return null;
+  return text.split('\n').map((line, li) => {
+    const trimmed = line.trim();
+    if (trimmed === '---') {
+      return <hr key={li} className="my-2.5 border-slate-200 dark:border-slate-700/70" />;
+    }
+    const headingMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (headingMatch) {
+      return (
+        <div key={li} className="font-bold text-slate-900 dark:text-white text-[13px] tracking-tight pb-1 mb-1.5 border-b border-slate-200/80 dark:border-slate-700/60">
+          {renderInline(headingMatch[2])}
+        </div>
+      );
+    }
+    if (!trimmed) {
+      return <div key={li} className="h-1.5" />;
+    }
+    const isBullet = trimmed.startsWith('• ') || trimmed.startsWith('- ');
+    const parts = renderInline(isBullet ? trimmed.slice(2) : line);
+    if (isBullet) {
+      return (
+        <div key={li} className="flex items-start gap-1.5 pl-1 py-0.5 leading-snug text-[13px]">
+          <span className="text-indigo-500 font-bold select-none mt-[1px]">•</span>
+          <span className="flex-1 min-w-0 break-words">{parts}</span>
+        </div>
+      );
+    }
     return (
-      <span key={li}>
-        {parts}
-        {li < text.split('\n').length - 1 && <br />}
+      <span key={li} className="block leading-relaxed text-[13px] break-words">
+        {parts.length > 0 ? parts : '\u00A0'}
       </span>
     );
   });
 };
 
-export default function AdminChat() {
+export default function AdminChat({ auth }) {
+  const isSuperAdmin = auth?.role === 'super-admin';
+  const roleLabel = isSuperAdmin ? 'Super-Admin' : 'Admin';
+  const contextPrefix = isSuperAdmin ? '[SUPER-ADMIN CONTEXT]' : '[ADMIN CONTEXT]';
+
   const [isOpen, setIsOpen] = useState(false);
   const [messages, setMessages] = useState([
-    { role: 'ai', content: 'Hello Admin! I can help you with analytics and event management. Ask me something like "Which department has the most events?"' }
+    {
+      role: 'ai',
+      content: `Hello ${roleLabel}! 👋 I can help you with uploaded events, department analytics, speakers, files, and any notice details. Ask me something like "Which department has the most events?"`
+    }
   ]);
   const [input, setInput] = useState('');
   const [loading, setLoading] = useState(false);
@@ -33,27 +95,66 @@ export default function AdminChat() {
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
-  }, [messages]);
+  }, [messages, loading]);
 
-  const handleSend = async () => {
-    if (!input.trim() || loading) return;
-    
-    const userMsg = { role: 'user', content: input };
+  const handleSend = async (customText = null) => {
+    const queryText = (customText !== null ? customText : input).trim();
+    if (!queryText || loading) return;
+
+    const userMsg = { role: 'user', content: queryText };
+    const historyPayload = messages.slice(-5).map(m => ({ role: m.role, text: m.content }));
     setMessages(prev => [...prev, userMsg]);
-    setInput('');
+    if (customText === null) setInput('');
     setLoading(true);
 
     try {
-      // We use the same /ask/ endpoint but we can refine the prompt on the backend logic if needed
-      const res = await axios.post('http://localhost:8000/ask/', { 
-        question: `[ADMIN CONTEXT] ${input}`,
-        history: messages.slice(-5).map(m => ({ role: m.role, text: m.content }))
+      const response = await fetch('http://localhost:8000/ask/', {
+        method: 'POST',
+        headers: getAuthHeaders(auth, {
+          'Content-Type': 'application/json',
+        }),
+        body: JSON.stringify({
+          question: `${contextPrefix} ${queryText}`,
+          history: historyPayload,
+        }),
       });
-      
-      setMessages(prev => [...prev, { role: 'ai', content: res.data.answer }]);
+
+      if (!response.ok) {
+        throw new Error('Network response was not ok');
+      }
+
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let answerText = "";
+
+      let hasAddedPlaceholder = false;
+
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        const chunk = decoder.decode(value, { stream: true });
+        answerText += chunk;
+
+        if (!hasAddedPlaceholder) {
+          hasAddedPlaceholder = true;
+          setMessages(prev => [...prev, { role: 'ai', content: answerText }]);
+          setLoading(false);
+        } else {
+          setMessages(prev => {
+            const list = [...prev];
+            if (list.length > 0) {
+              list[list.length - 1] = {
+                ...list[list.length - 1],
+                content: answerText,
+              };
+            }
+            return list;
+          });
+        }
+      }
     } catch (e) {
+      console.error(e);
       setMessages(prev => [...prev, { role: 'ai', content: "Sorry, I couldn't process that query right now." }]);
-    } finally {
       setLoading(false);
     }
   };
@@ -98,6 +199,20 @@ export default function AdminChat() {
                   <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce [animation-delay:0.2s]" />
                   <div className="w-1.5 h-1.5 bg-slate-400 rounded-full animate-bounce [animation-delay:0.4s]" />
                 </div>
+              </div>
+            )}
+            {messages.length === 1 && !loading && (
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                {QUICK_PROMPTS.map((q) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => handleSend(q)}
+                    className="text-[11px] font-medium px-2.5 py-1 rounded-full bg-indigo-50 dark:bg-indigo-500/10 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 dark:hover:bg-indigo-500/20 border border-indigo-200/60 dark:border-indigo-500/20 transition-colors text-left"
+                  >
+                    {q}
+                  </button>
+                ))}
               </div>
             )}
             <div ref={endRef} />

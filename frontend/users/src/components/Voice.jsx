@@ -1,14 +1,21 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 
 export default function Voice({ onResult }) {
   const [listening, setListening] = useState(false);
   const [transcript, setTranscript] = useState('');
-  const [rec, setRec] = useState(null);
-  const [supported, setSupported] = useState(true);
+  const recRef = useRef(null);
+  const onResultRef = useRef(onResult);
+  const [supported] = useState(() =>
+    typeof window !== 'undefined' && Boolean(window.webkitSpeechRecognition || window.SpeechRecognition)
+  );
+
+  useEffect(() => {
+    onResultRef.current = onResult;
+  }, [onResult]);
 
   useEffect(() => {
     const SR = window.webkitSpeechRecognition || window.SpeechRecognition;
-    if (!SR) { setSupported(false); return; }
+    if (!SR) return;
 
     const r = new SR();
     r.continuous = false;
@@ -19,18 +26,22 @@ export default function Voice({ onResult }) {
       const text = Array.from(e.results).map(res => res[0].transcript).join('');
       setTranscript(text);
       if (e.results[0].isFinal) {
-        onResult(text);
+        onResultRef.current?.(text);
         setListening(false);
         setTranscript('');
       }
     };
     r.onerror = () => { setListening(false); setTranscript(''); };
-    r.onend   = () => { setListening(false); };
+    r.onend = () => { setListening(false); };
 
-    setRec(r);
-  }, [onResult]);
+    recRef.current = r;
+    return () => {
+      try { r.stop(); } catch { /* noop */ }
+    };
+  }, []);
 
   const toggle = () => {
+    const rec = recRef.current;
     if (!rec) return;
     if (listening) { rec.stop(); setListening(false); setTranscript(''); }
     else           { rec.start(); setListening(true); setTranscript(''); }
@@ -48,13 +59,13 @@ export default function Voice({ onResult }) {
             <p className="text-xs leading-relaxed">{transcript || 'Speak now...'}</p>
             {/* Waveform bars */}
             <div className="flex items-end gap-0.5 h-3 mt-2">
-              {Array.from({ length: 8 }, (_, i) => (
+              {[45, 75, 55, 90, 65, 85, 50, 70].map((heightPct, i) => (
                 <div
                   key={i}
                   className="flex-1 bg-indigo-500 rounded-full dot-bounce"
                   style={{
                     animationDelay: `${i * 0.1}s`,
-                    height: `${30 + Math.random() * 70}%`,
+                    height: `${heightPct}%`,
                   }}
                 />
               ))}

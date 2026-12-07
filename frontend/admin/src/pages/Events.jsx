@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import axios from 'axios';
 import Skeleton, { TableSkeleton } from '../components/Skeleton';
+import { getAuthHeaders } from '../utils/authHeaders';
 
-export default function Events({ search, setSearch }) {
+export default function Events({ search, setSearch, auth }) {
   const [events, setEvents]       = useState([]);
   const [loading, setLoading]     = useState(true);
   const [dept, setDept]           = useState('All Departments');
@@ -29,7 +30,7 @@ export default function Events({ search, setSearch }) {
   const handleExport = async (type) => {
     try {
       const response = await axios.get(`http://localhost:8000/export/${type}`, {
-        headers: {'role': 'admin'},
+        headers: getAuthHeaders(auth),
         responseType: 'blob',
       });
       const url = window.URL.createObjectURL(new Blob([response.data]));
@@ -67,7 +68,7 @@ export default function Events({ search, setSearch }) {
   const handleDelete = async () => {
     try {
       await axios.delete(`http://localhost:8000/delete/${deleteId}`, {
-        headers: { 'role': 'admin' },
+        headers: getAuthHeaders(auth),
       });
       setEvents(prev => prev.filter(e => e.id !== deleteId));
     } catch (e) { console.error(e); } finally { setDeleteId(null); }
@@ -77,7 +78,7 @@ export default function Events({ search, setSearch }) {
     setSaving(true);
     try {
       await axios.put(`http://localhost:8000/update/${editEvent.id}`, editEvent, {
-        headers: { 'role': 'admin' },
+        headers: getAuthHeaders(auth),
       });
       setEvents(prev => prev.map(e => e.id === editEvent.id ? editEvent : e));
       setEditEvent(null);

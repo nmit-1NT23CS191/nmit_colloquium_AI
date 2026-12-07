@@ -1,7 +1,8 @@
 import React, { useState, useEffect } from 'react';
 import axios from 'axios';
+import { getAuthHeaders } from '../utils/authHeaders';
 
-export default function Files() {
+export default function Files({ auth }) {
   const [files, setFiles] = useState([]);
   const [loading, setLoading] = useState(true);
 
@@ -12,7 +13,7 @@ export default function Files() {
   const fetchFiles = async () => {
     try {
       const res = await axios.get('http://localhost:8000/files/list', {
-        headers: { role: 'admin' }
+        headers: getAuthHeaders(auth)
       });
       setFiles(res.data);
     } catch (e) {
@@ -26,7 +27,7 @@ export default function Files() {
     if (!window.confirm(`Are you sure you want to delete ${name}? This will remove the file from the server.`)) return;
     try {
       await axios.delete(`http://localhost:8000/files/delete/${name}`, {
-        headers: { role: 'admin' }
+        headers: getAuthHeaders(auth)
       });
       setFiles(prev => prev.filter(f => f.name !== name));
     } catch (e) {

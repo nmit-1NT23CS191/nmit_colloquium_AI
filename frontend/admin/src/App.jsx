@@ -9,10 +9,18 @@ import Analytics from "./pages/Analytics"
 import Files from './pages/Files'
 import ActivityLogs from './pages/ActivityLogs'
 import AdminChat from './components/AdminChat'
+import UserManagement from './pages/UserManagement'
 
 export default function App() {
 
-  const [auth, setAuth] = useState(false)
+  const [auth, setAuth] = useState(() => {
+    try {
+      const saved = localStorage.getItem('nmit_admin_auth');
+      return saved ? JSON.parse(saved) : false;
+    } catch {
+      return false;
+    }
+  });
   const [page, setPage] = useState("dashboard")
   const [isSidebarOpen, setIsSidebarOpen] = useState(false)
   const [search, setSearch] = useState("")
@@ -37,6 +45,8 @@ export default function App() {
   };
 
   const confirmLogout = () => {
+    localStorage.removeItem('nmit_admin_auth');
+    localStorage.removeItem('user_role');
     setAuth(false);
     setPage("dashboard");
     setSearch("");
@@ -54,13 +64,14 @@ export default function App() {
 
   const renderPage = () => {
     switch (page) {
-      case "dashboard": return <Dashboard setPage={setPage} />
-      case "upload":    return <Upload />
-      case "events":     return <Events search={search} setSearch={handleGlobalSearch} />
-      case "analytics":  return <Analytics />
-      case "files":      return <Files />
-      case "logs":       return <ActivityLogs />
-      default:          return <Dashboard setPage={setPage} />
+      case "dashboard": return <Dashboard setPage={setPage} auth={auth} />
+      case "upload":    return <Upload auth={auth} />
+      case "events":     return <Events search={search} setSearch={handleGlobalSearch} auth={auth} />
+      case "analytics":  return <Analytics auth={auth} />
+      case "files":      return <Files auth={auth} />
+      case "logs":       return <ActivityLogs auth={auth} />
+      case "users":      return auth?.role === 'super-admin' ? <UserManagement auth={auth} /> : <Dashboard setPage={setPage} auth={auth} />
+      default:          return <Dashboard setPage={setPage} auth={auth} />
     }
   }
 
@@ -73,6 +84,7 @@ export default function App() {
         onLogout={handleLogout}
         isOpen={isSidebarOpen}
         onClose={() => setIsSidebarOpen(false)}
+        auth={auth}
       />
 
       {/* Overlay for mobile sidebar */}
@@ -127,6 +139,7 @@ export default function App() {
           currentPage={page}
           isDark={isDark}
           setIsDark={setIsDark}
+          auth={auth}
         />
         
         <main className="flex-1 overflow-y-auto p-4 lg:p-10 custom-scrollbar">
@@ -135,7 +148,7 @@ export default function App() {
       </div>
 
       {/* Admin Assistant Bubble */}
-      <AdminChat />
+      <AdminChat auth={auth} />
     </div>
   );
 }

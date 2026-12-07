@@ -21,6 +21,8 @@ const resources = {
       "analytics": "Analytics",
       "file_manager": "File Manager",
       "activity_logs": "Activity Logs",
+      "user_management": "User Management",
+      "super_admin_portal": "Super Admin Portal",
       "logout": "Logout"
     }
   },
@@ -43,6 +45,8 @@ const resources = {
       "analytics": "Analítica",
       "file_manager": "Gestor de Archivos",
       "activity_logs": "Registros de Actividad",
+      "user_management": "Gestión de Usuarios",
+      "super_admin_portal": "Portal del Super Administrador",
       "logout": "Cerrar Sesión"
     }
   }

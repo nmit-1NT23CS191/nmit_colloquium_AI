@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 
-export default function Navbar({ onMenuClick, search, setSearch, onLogout, currentPage, isDark, setIsDark }) {
+export default function Navbar({ onMenuClick, search, setSearch, onLogout, currentPage, isDark, setIsDark, auth }) {
   const [showMenu, setShowMenu] = useState(false);
   const menuRef = useRef(null);
 
@@ -19,7 +19,8 @@ export default function Navbar({ onMenuClick, search, setSearch, onLogout, curre
       events: 'Events Management',
       analytics: 'Analytics',
       files: 'File Manager',
-      logs: 'Activity Logs'
+      logs: 'Activity Logs',
+      users: 'User & Access Management'
     };
     return map[id] || 'Admin';
   };
@@ -84,11 +85,26 @@ export default function Navbar({ onMenuClick, search, setSearch, onLogout, curre
             className="flex items-center gap-2.5 p-1.5 rounded-xl hover:bg-main transition-colors group"
           >
             <div className="text-right hidden sm:block">
-              <p className="text-sm font-semibold text-text-main leading-none">Admin User</p>
-              <p className="text-[11px] text-muted mt-0.5 font-medium">admin@nmit.ac.in</p>
+              <div className="flex items-center justify-end gap-1.5">
+                <p className="text-sm font-semibold text-text-main leading-none">
+                  {auth?.full_name || (auth?.role === 'super-admin' ? 'Super Administrator' : 'Admin User')}
+                </p>
+                <span className={`text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded ${
+                  auth?.role === 'super-admin'
+                    ? 'bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300'
+                    : 'bg-indigo-100 text-indigo-700 dark:bg-indigo-900/40 dark:text-indigo-300'
+                }`}>
+                  {auth?.role === 'super-admin' ? 'Super Admin' : 'Admin'}
+                </span>
+              </div>
+              <p className="text-[11px] text-muted mt-1 font-medium">{auth?.user || 'admin@nmit.edu'}</p>
             </div>
-            <div className="w-9 h-9 bg-indigo-600 rounded-lg flex items-center justify-center text-white text-xs font-bold shadow-sm group-hover:bg-indigo-700 transition-colors overflow-hidden">
-              AD
+            <div className={`w-9 h-9 rounded-lg flex items-center justify-center text-white text-xs font-bold shadow-sm transition-colors overflow-hidden ${
+              auth?.role === 'super-admin'
+                ? 'bg-gradient-to-tr from-purple-600 to-indigo-600 shadow-purple-600/30'
+                : 'bg-indigo-600 shadow-indigo-600/30 group-hover:bg-indigo-700'
+            }`}>
+              {auth?.role === 'super-admin' ? 'SA' : 'AD'}
             </div>
             <svg 
               className={`text-muted transition-transform duration-200 ${showMenu ? 'rotate-180' : ''}`}

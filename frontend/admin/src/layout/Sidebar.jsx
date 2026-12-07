@@ -69,30 +69,62 @@ const NAV = [
   },
 ];
 
-export default function Sidebar({ setPage, currentPage, onLogout }) {
+const USER_MANAGEMENT_ITEM = {
+  id: 'users',
+  labelKey: 'user_management',
+  label: 'User Management',
+  isSuper: true,
+  icon: (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
+      <circle cx="9" cy="7" r="4" />
+      <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
+      <path d="M16 3.13a4 4 0 0 1 0 7.75" />
+    </svg>
+  ),
+};
+
+export default function Sidebar({ setPage, currentPage, onLogout, auth }) {
   const { t } = useTranslation();
+  const isSuperAdmin = auth?.role === 'super-admin' || localStorage.getItem('user_role') === 'super-admin';
+  const navItems = isSuperAdmin ? [...NAV, USER_MANAGEMENT_ITEM] : NAV;
 
   return (
     <aside className="w-60 h-screen bg-card border-r border-border-main flex flex-col py-3 shrink-0 transition-colors">
       <div className="flex items-center gap-2.5 px-5 py-4 mb-2">
-        <div className="w-8 h-8 bg-indigo-600 rounded-lg flex items-center justify-center shadow-sm shadow-indigo-600/30">
-          <span className="text-white font-black text-sm">N</span>
+        <div className={`w-8 h-8 rounded-lg flex items-center justify-center shadow-sm text-white font-black text-sm ${
+          isSuperAdmin ? 'bg-gradient-to-tr from-purple-600 to-indigo-600 shadow-purple-600/30' : 'bg-indigo-600 shadow-indigo-600/30'
+        }`}>
+          <span>N</span>
         </div>
         <div>
           <p className="text-sm font-bold text-text-main leading-none">{t('nmit_colloquium')}</p>
-          <p className="text-[10px] text-indigo-500 font-semibold mt-0.5">{t('admin_portal')}</p>
+          <p className={`text-[10px] font-bold mt-0.5 uppercase tracking-wide ${
+            isSuperAdmin ? 'text-purple-600 dark:text-purple-400' : 'text-indigo-500'
+          }`}>
+            {isSuperAdmin ? 'Super Admin' : t('admin_portal')}
+          </p>
         </div>
       </div>
 
-      <nav className="flex-1 px-3 space-y-0.5">
-        {NAV.map((item) => (
+      <nav className="flex-1 px-3 space-y-0.5 overflow-y-auto custom-scrollbar">
+        {navItems.map((item) => (
           <button
             key={item.id}
             onClick={() => setPage(item.id)}
-            className={`nav-item w-full text-left ${currentPage === item.id ? 'nav-item-active' : ''}`}
+            className={`nav-item w-full text-left flex items-center justify-between ${
+              currentPage === item.id ? 'nav-item-active' : ''
+            }`}
           >
-            {item.icon}
-            {t(item.labelKey)}
+            <span className="flex items-center gap-2.5">
+              {item.icon}
+              {t(item.labelKey) || item.label}
+            </span>
+            {item.isSuper && (
+              <span className="text-[9px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-purple-100 text-purple-700 dark:bg-purple-900/40 dark:text-purple-300">
+                Super
+              </span>
+            )}
           </button>
         ))}
       </nav>

@@ -1,8 +1,9 @@
 import React, { useState, useRef } from 'react';
 import axios from 'axios';
 import { useTranslation } from 'react-i18next';
+import { getAuthHeaders } from '../utils/authHeaders';
 
-export default function Upload() {
+export default function Upload({ auth }) {
   const { t } = useTranslation();
   const [file, setFile] = useState(null);
   const [dragging, setDragging] = useState(false);
@@ -47,10 +48,9 @@ export default function Upload() {
       console.log(`Starting upload. Force: ${force}`);
       const url = `http://localhost:8000/upload/?force=${force ? 'true' : 'false'}`;
       const res = await axios.post(url, fd, {
-        headers: {
+        headers: getAuthHeaders(auth, {
           'Content-Type': 'multipart/form-data',
-          'role': 'admin',
-        },
+        }),
       });
       clearInterval(timer);
       setProgress(100);
@@ -70,6 +70,42 @@ export default function Upload() {
       clearInterval(timer);
       setError('Upload failed. Please check your PDF and try again.');
       showNotify('error', 'Upload failed. Please try again.');
+    } finally {
+      setTimeout(() => { setUploading(false); setProgress(0); }, 600);
+    }
+  };
+
+  const handleSaveEvent = async (eventData) => {
+    if (!eventData) return;
+    setUploading(true); setProgress(10); setError('');
+    setConflictData(null);
+
+    const timer = setInterval(() => setProgress(p => p < 90 ? p + 10 : p), 200);
+
+    try {
+      console.log('Starting direct event save.');
+      const url = 'http://localhost:8000/events/save';
+      const res = await axios.post(url, eventData, {
+        headers: getAuthHeaders(auth, {
+          'Content-Type': 'application/json',
+        }),
+      });
+      clearInterval(timer);
+      setProgress(100);
+
+      if (res.data.status === 'error') {
+        setError(res.data.message);
+        showNotify('error', res.data.message);
+      } else {
+        setExtracted(res.data.event);
+        setConflictData(null);
+        showNotify('success', 'Event saved successfully!');
+      }
+    } catch (err) {
+      clearInterval(timer);
+      const errMsg = err.response?.data?.detail || 'Failed to save the event. Please try again.';
+      setError(errMsg);
+      showNotify('error', 'Save failed. Please try again.');
     } finally {
       setTimeout(() => { setUploading(false); setProgress(0); }, 600);
     }
@@ -269,7 +305,7 @@ export default function Upload() {
                 <button
                   onClick={() => {
                     console.log("Proceed Anyway clicked!");
-                    handleUpload(true);
+                    handleSaveEvent(conflictData.event);
                   }}
                   className="w-full py-4 bg-indigo-600 hover:bg-indigo-700 text-white rounded-2xl font-semibold shadow-lg transition-all active:scale-[0.98]"
                 >
