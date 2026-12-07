@@ -1,0 +1,415 @@
+pipeline {
+    agent {
+        label 'linux-docker'
+    }
+
+    tools {
+        nodejs 'NodeJS-22'
+    }
+
+    options {
+        timestamps()
+        disableConcurrentBuilds()
+        skipDefaultCheckout(true)
+    }
+
+    parameters {
+        string(name: 'DOCKERHUB_NAMESPACE', defaultValue: '', description: 'Docker Hub username or organization.')
+        string(name: 'BACKEND_PUBLIC_URL', defaultValue: '', description: 'Browser-reachable API base URL, e.g. https://api.example.edu or http://EC2_PUBLIC_DNS:8000. No trailing slash.')
+        string(name: 'SONAR_PROJECT_KEY', defaultValue: 'nmit-colloquium-ai', description: 'SonarQube project key.')
+        string(name: 'TRIVY_SEVERITY', defaultValue: 'CRITICAL,HIGH', description: 'Comma-separated Trivy severities that fail the build.')
+        string(name: 'TRIVY_EXIT_CODE', defaultValue: '1', description: 'Trivy failure exit code; use 1 to block on policy violations.')
+
+        string(name: 'TEST_MONGODB_DATABASE', defaultValue: 'Colloquium_ai_CI', description: 'Dedicated disposable CI database. Must end in _CI or _test; never use production.')
+        string(name: 'TEST_QDRANT_URL', defaultValue: '', description: 'Qdrant endpoint for isolated CI data.')
+        string(name: 'TEST_QDRANT_COLLECTION', defaultValue: 'colloquium_chunks_ci', description: 'Dedicated Qdrant collection for CI tests.')
+        string(name: 'TEST_OLLAMA_BASE_URL', defaultValue: '', description: 'Ollama endpoint with the configured models available.')
+        string(name: 'TEST_QDRANT_API_KEY_CREDENTIAL_ID', defaultValue: '', description: 'Optional Jenkins Secret Text credential ID for the CI Qdrant API key.')
+
+        string(name: 'DEPLOY_HOST', defaultValue: '', description: 'EC2 public DNS name or IP.')
+        string(name: 'DEPLOY_USER', defaultValue: '', description: 'SSH user on EC2.')
+        string(name: 'DEPLOY_PATH', defaultValue: '', description: 'Persistent absolute directory on EC2 for the Compose deployment and uploads.')
+        string(name: 'REMOTE_ENV_FILE', defaultValue: '', description: 'Absolute path on EC2 to the existing backend runtime env file; this file is never copied or overwritten.')
+        string(name: 'COMPOSE_PROJECT_NAME', defaultValue: '', description: 'Existing Compose project name on EC2, or a chosen stable name for a new deployment.')
+        string(name: 'MONGODB_VOLUME_NAME', defaultValue: '', description: 'Existing MongoDB Docker volume name, or a stable new volume name.')
+        string(name: 'QDRANT_VOLUME_NAME', defaultValue: '', description: 'Existing Qdrant Docker volume name, or a stable new volume name.')
+        string(name: 'PUBLIC_BIND_ADDRESS', defaultValue: '0.0.0.0', description: 'EC2 bind address for the application ports; restrict inbound access in the AWS security group.')
+        string(name: 'BACKEND_PORT', defaultValue: '8000', description: 'EC2 host port for the API (existing backend port is 8000).')
+        string(name: 'ADMIN_PORT', defaultValue: '5173', description: 'EC2 host port for the admin portal (documented dev port is 5173).')
+        string(name: 'USERS_PORT', defaultValue: '5174', description: 'EC2 host port for the users portal (documented dev port is 5174).')
+        string(name: 'DEPLOY_OLLAMA_BASE_URL', defaultValue: 'http://host.docker.internal:11434', description: 'Ollama URL reachable from the backend container on EC2.')
+    }
+
+    environment {
+        SONARQUBE_SERVER = 'SonarQube'
+    }
+
+    stages {
+        stage('Checkout') {
+            steps {
+                deleteDir()
+                checkout scm
+                script {
+                    if (!(params.DOCKERHUB_NAMESPACE ==~ /[a-z0-9][a-z0-9_-]*/)) {
+                        error('Set DOCKERHUB_NAMESPACE to a lowercase Docker Hub username or organization.')
+                    }
+                    if (!(params.BACKEND_PUBLIC_URL ==~ /https?:\/\/[^\/\s]+/)) {
+                        error('Set BACKEND_PUBLIC_URL to a browser-reachable http(s) URL without a path or trailing slash.')
+                    }
+                    env.IMAGE_TAG = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()
+                    def sourceBranch = env.BRANCH_NAME ?: (env.GIT_BRANCH ?: '').replaceFirst(/^origin\//, '')
+                    env.IS_MAIN_BRANCH = sourceBranch == 'main' ? 'true' : 'false'
+                    env.BACKEND_IMAGE = "${params.DOCKERHUB_NAMESPACE}/nmit-colloquium-backend"
+                    env.ADMIN_IMAGE = "${params.DOCKERHUB_NAMESPACE}/nmit-colloquium-admin"
+                    env.USERS_IMAGE = "${params.DOCKERHUB_NAMESPACE}/nmit-colloquium-users"
+                    echo "Checked out ${env.IMAGE_TAG} from ${sourceBranch ?: 'the configured SCM branch'}."
+                }
+            }
+        }
+
+        stage('Dependency Installation') {
+            steps {
+                sh '''
+                    set -eu
+                    python3 -c 'import sys; assert sys.version_info >= (3, 10), sys.version'
+                    node --version
+                    python3 -m venv .venv-ci
+                    .venv-ci/bin/python -m pip install --upgrade pip
+                    .venv-ci/bin/python -m pip install -r backend/requirements.txt bcrypt
+                    npm --prefix frontend/admin ci
+                    npm --prefix frontend/users ci
+                '''
+            }
+        }
+
+        stage('Build and Test') {
+            steps {
+                sh '''
+                    set +e
+                    mkdir -p reports
+                    npm --prefix frontend/admin run lint
+                    admin_lint=$?
+                    npm --prefix frontend/admin run build
+                    admin_build=$?
+                    npm --prefix frontend/users run lint
+                    users_lint=$?
+                    npm --prefix frontend/users run build
+                    users_build=$?
+                    status=0
+                    for result in "$admin_lint" "$admin_build" "$users_lint" "$users_build"; do
+                        if [ "$result" -ne 0 ]; then status=1; fi
+                    done
+                    echo "$status" > reports/frontend-status
+                '''
+                script {
+                    // The integration suite inserts and deletes fixed IDs; always use isolated CI services.
+                    if (!(params.TEST_MONGODB_DATABASE.toLowerCase().endsWith('_ci') ||
+                          params.TEST_MONGODB_DATABASE.toLowerCase().endsWith('_test'))) {
+                        error('TEST_MONGODB_DATABASE must be a dedicated database ending in _CI or _test.')
+                    }
+                    if (!params.TEST_QDRANT_URL?.trim() || !params.TEST_OLLAMA_BASE_URL?.trim()) {
+                        error('Configure TEST_QDRANT_URL and TEST_OLLAMA_BASE_URL for the backend integration tests.')
+                    }
+                    if (!params.TEST_QDRANT_COLLECTION.toLowerCase().endsWith('_ci') &&
+                        !params.TEST_QDRANT_COLLECTION.toLowerCase().endsWith('_test')) {
+                        error('TEST_QDRANT_COLLECTION must be an isolated collection ending in _CI or _test.')
+                    }
+
+                    def testBindings = [
+                        string(credentialsId: 'ci-mongodb-uri', variable: 'TEST_MONGODB_URI')
+                    ]
+                    if (params.TEST_QDRANT_API_KEY_CREDENTIAL_ID?.trim()) {
+                        testBindings << string(
+                            credentialsId: params.TEST_QDRANT_API_KEY_CREDENTIAL_ID.trim(),
+                            variable: 'TEST_QDRANT_API_KEY'
+                        )
+                    }
+
+                    withCredentials(testBindings) {
+                        withEnv([
+                            "TEST_MONGODB_DATABASE=${params.TEST_MONGODB_DATABASE}",
+                            "TEST_QDRANT_URL=${params.TEST_QDRANT_URL}",
+                            "TEST_QDRANT_COLLECTION=${params.TEST_QDRANT_COLLECTION}",
+                            "TEST_OLLAMA_BASE_URL=${params.TEST_OLLAMA_BASE_URL}"
+                        ]) {
+                            sh '''
+                                set +e
+                                set +x
+                                export MONGODB_URI="$TEST_MONGODB_URI"
+                                export MONGODB_DATABASE="$TEST_MONGODB_DATABASE"
+                                export QDRANT_URL="$TEST_QDRANT_URL"
+                                export QDRANT_COLLECTION="$TEST_QDRANT_COLLECTION"
+                                export QDRANT_API_KEY="${TEST_QDRANT_API_KEY:-}"
+                                export OLLAMA_BASE_URL="$TEST_OLLAMA_BASE_URL"
+                                .venv-ci/bin/python -m pytest -c backend/pytest.ini backend/tests --junitxml=reports/backend-junit.xml
+                                result=$?
+                                echo "$result" > reports/backend-status
+                            '''
+                        }
+                    }
+                    if (readFile('reports/frontend-status').trim() != '0') {
+                        error('One or more frontend lint/build commands failed.')
+                    }
+                    if (readFile('reports/backend-status').trim() != '0') {
+                        error('The backend automated test suite failed.')
+                    }
+                }
+            }
+        }
+
+        stage('SonarQube Analysis') {
+            steps {
+                script {
+                    def scannerHome = tool 'SonarScanner'
+                    withSonarQubeEnv(env.SONARQUBE_SERVER) {
+                        withEnv(["PATH+SONAR=${scannerHome}/bin"]) {
+                            sh 'sonar-scanner -Dsonar.projectKey="$SONAR_PROJECT_KEY"'
+                        }
+                    }
+                    timeout(time: 5, unit: 'MINUTES') {
+                        waitForQualityGate abortPipeline: true
+                    }
+                }
+            }
+        }
+
+        stage('Trivy Security Scan') {
+            steps {
+                script {
+                    if (!(params.TRIVY_SEVERITY ==~ /(?i)(UNKNOWN|LOW|MEDIUM|HIGH|CRITICAL)(,(UNKNOWN|LOW|MEDIUM|HIGH|CRITICAL))*/)) {
+                        error('TRIVY_SEVERITY must be a comma-separated list of UNKNOWN, LOW, MEDIUM, HIGH, or CRITICAL.')
+                    }
+                    if (!(params.TRIVY_EXIT_CODE in ['0', '1'])) {
+                        error('TRIVY_EXIT_CODE must be 0 or 1.')
+                    }
+                    env.TRIVY_SEVERITY = params.TRIVY_SEVERITY.toUpperCase()
+                    sh '''
+                        set -eu
+                        mkdir -p reports
+                        trivy fs --scanners vuln,misconfig,secret --skip-dirs .git --skip-dirs .venv-ci --skip-dirs node_modules --skip-dirs backend/qdrant_storage --skip-dirs backend/uploads --skip-dirs frontend/admin/dist --skip-dirs frontend/users/dist --severity "$TRIVY_SEVERITY" --exit-code 0 --format json --output reports/trivy-fs.json .
+                        trivy fs --scanners vuln,misconfig,secret --skip-dirs .git --skip-dirs .venv-ci --skip-dirs node_modules --skip-dirs backend/qdrant_storage --skip-dirs backend/uploads --skip-dirs frontend/admin/dist --skip-dirs frontend/users/dist --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format table --output reports/trivy-fs.txt .
+                    '''
+                }
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                // Frontend API URLs are rewritten only in bundled assets; repository source remains unchanged.
+                sh '''
+                    set -eu
+                    mkdir -p reports
+                    docker build -f backend/Dockerfile -t "$BACKEND_IMAGE:$IMAGE_TAG" backend
+                    docker build -f frontend/admin/Dockerfile --build-arg BACKEND_PUBLIC_URL="$BACKEND_PUBLIC_URL" -t "$ADMIN_IMAGE:$IMAGE_TAG" frontend/admin
+                    docker build -f frontend/users/Dockerfile --build-arg BACKEND_PUBLIC_URL="$BACKEND_PUBLIC_URL" -t "$USERS_IMAGE:$IMAGE_TAG" frontend/users
+
+                    for image in "$BACKEND_IMAGE:$IMAGE_TAG" "$ADMIN_IMAGE:$IMAGE_TAG" "$USERS_IMAGE:$IMAGE_TAG"; do
+                        report_name=$(printf '%s' "$image" | tr '/:' '__')
+                        trivy image --severity "$TRIVY_SEVERITY" --exit-code 0 --format json --output "reports/trivy-image-$report_name.json" "$image"
+                        trivy image --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format table --output "reports/trivy-image-$report_name.txt" "$image"
+                    done
+                '''
+            }
+        }
+
+        stage('Docker Hub Push') {
+            steps {
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub-credentials',
+                    usernameVariable: 'DOCKERHUB_USER',
+                    passwordVariable: 'DOCKERHUB_TOKEN'
+                )]) {
+                    sh '''
+                        set -eu
+                        set +x
+                        trap 'docker logout >/dev/null 2>&1 || true' EXIT
+                        printf '%s' "$DOCKERHUB_TOKEN" | docker login --username "$DOCKERHUB_USER" --password-stdin
+                        docker push "$BACKEND_IMAGE:$IMAGE_TAG"
+                        docker push "$ADMIN_IMAGE:$IMAGE_TAG"
+                        docker push "$USERS_IMAGE:$IMAGE_TAG"
+
+                        # Only main advances mutable tags; all branches publish immutable commit tags.
+                        if [ "$IS_MAIN_BRANCH" = "true" ]; then
+                            for image in "$BACKEND_IMAGE" "$ADMIN_IMAGE" "$USERS_IMAGE"; do
+                                docker tag "$image:$IMAGE_TAG" "$image:latest"
+                                docker push "$image:latest"
+                            done
+                        fi
+                        docker logout
+                    '''
+                }
+            }
+        }
+
+        stage('Deploy to AWS EC2') {
+            when {
+                expression { env.IS_MAIN_BRANCH == 'true' }
+            }
+            steps {
+                script {
+                    def requiredValues = [
+                        DEPLOY_HOST: params.DEPLOY_HOST,
+                        DEPLOY_USER: params.DEPLOY_USER,
+                        DEPLOY_PATH: params.DEPLOY_PATH,
+                        REMOTE_ENV_FILE: params.REMOTE_ENV_FILE,
+                        COMPOSE_PROJECT_NAME: params.COMPOSE_PROJECT_NAME,
+                        MONGODB_VOLUME_NAME: params.MONGODB_VOLUME_NAME,
+                        QDRANT_VOLUME_NAME: params.QDRANT_VOLUME_NAME
+                    ]
+                    def missingValues = requiredValues.findAll { key, value -> !value?.trim() }.keySet()
+                    if (missingValues) {
+                        error("Configure these deployment values before deploying: ${missingValues.join(', ')}.")
+                    }
+                    if (!(params.DEPLOY_HOST ==~ /[A-Za-z0-9.-]+/) ||
+                        !(params.DEPLOY_USER ==~ /[A-Za-z_][A-Za-z0-9_-]*/) ||
+                        !(params.DEPLOY_PATH ==~ /\/[A-Za-z0-9_./-]+/) ||
+                        !(params.REMOTE_ENV_FILE ==~ /\/[A-Za-z0-9_./-]+/) ||
+                        !(params.COMPOSE_PROJECT_NAME ==~ /[a-z0-9][a-z0-9_-]*/) ||
+                        !(params.MONGODB_VOLUME_NAME ==~ /[A-Za-z0-9][A-Za-z0-9_.-]*/) ||
+                        !(params.QDRANT_VOLUME_NAME ==~ /[A-Za-z0-9][A-Za-z0-9_.-]*/)) {
+                        error('One or more EC2 paths, host, Compose project, or volume names contain unsupported characters.')
+                    }
+                    ['BACKEND_PORT': params.BACKEND_PORT, 'ADMIN_PORT': params.ADMIN_PORT, 'USERS_PORT': params.USERS_PORT].each { name, port ->
+                        if (!(port ==~ /[0-9]{1,5}/) || port.toInteger() < 1 || port.toInteger() > 65535) {
+                            error("${name} must be a valid TCP port.")
+                        }
+                    }
+                    if (!(params.PUBLIC_BIND_ADDRESS ==~ /[A-Za-z0-9.:]+/)) {
+                        error('PUBLIC_BIND_ADDRESS contains unsupported characters.')
+                    }
+                    if (!(params.DEPLOY_OLLAMA_BASE_URL ==~ /https?:\/\/[^\/\s]+/)) {
+                        error('DEPLOY_OLLAMA_BASE_URL must be an absolute http(s) URL without a path.')
+                    }
+
+                    withCredentials([usernamePassword(
+                        credentialsId: 'dockerhub-credentials',
+                        usernameVariable: 'DOCKERHUB_USER',
+                        passwordVariable: 'DOCKERHUB_TOKEN'
+                    )]) {
+                        sshagent(credentials: ['app-server-ssh-key']) {
+                            withEnv([
+                                "DEPLOY_HOST=${params.DEPLOY_HOST}",
+                                "DEPLOY_USER=${params.DEPLOY_USER}",
+                                "DEPLOY_PATH=${params.DEPLOY_PATH}",
+                                "REMOTE_ENV_FILE=${params.REMOTE_ENV_FILE}",
+                                "COMPOSE_PROJECT_NAME=${params.COMPOSE_PROJECT_NAME}",
+                                "MONGODB_VOLUME_NAME=${params.MONGODB_VOLUME_NAME}",
+                                "QDRANT_VOLUME_NAME=${params.QDRANT_VOLUME_NAME}",
+                                "PUBLIC_BIND_ADDRESS=${params.PUBLIC_BIND_ADDRESS}",
+                                "BACKEND_PORT=${params.BACKEND_PORT}",
+                                "ADMIN_PORT=${params.ADMIN_PORT}",
+                                "USERS_PORT=${params.USERS_PORT}",
+                                "DEPLOY_OLLAMA_BASE_URL=${params.DEPLOY_OLLAMA_BASE_URL}"
+                            ]) {
+                                sh 'mkdir -p reports'
+                                def remoteDeployScript = '''#!/usr/bin/env bash
+set -euo pipefail
+cd "$DEPLOY_PATH"
+source .jenkins-deploy.env
+test -r "$APP_RUNTIME_ENV_FILE"
+trap 'docker logout >/dev/null 2>&1 || true' EXIT
+
+# Update services in place; never run Compose down or remove named volumes.
+compose=(docker compose --project-name "$COMPOSE_PROJECT_NAME" --env-file "$APP_RUNTIME_ENV_FILE" --env-file .jenkins-deploy.env -f docker-compose.deploy.yml)
+"${compose[@]}" config --quiet
+
+old_backend=$(docker inspect --format '{{.Config.Image}}' nmit_colloquium_backend 2>/dev/null || true)
+old_admin=$(docker inspect --format '{{.Config.Image}}' nmit_colloquium_admin 2>/dev/null || true)
+old_users=$(docker inspect --format '{{.Config.Image}}' nmit_colloquium_users 2>/dev/null || true)
+
+"${compose[@]}" up -d mongodb qdrant
+"${compose[@]}" pull backend admin users
+if ! "${compose[@]}" up -d --no-deps backend admin users; then
+    echo "Application container update failed."
+    if [ -n "$old_backend" ]; then
+        env BACKEND_IMAGE="$old_backend" ADMIN_IMAGE="${old_admin:-$ADMIN_IMAGE}" USERS_IMAGE="${old_users:-$USERS_IMAGE}" "${compose[@]}" up -d --no-deps backend admin users || true
+    fi
+    exit 1
+fi
+
+healthy=0
+for attempt in $(seq 1 24); do
+    if "${compose[@]}" exec -T backend python -c 'import json, urllib.request; data=json.load(urllib.request.urlopen("http://127.0.0.1:8000/health", timeout=5)); assert data.get("status") == "healthy"' >/dev/null 2>&1 &&
+       "${compose[@]}" exec -T admin wget -q -O /dev/null http://127.0.0.1/ &&
+       "${compose[@]}" exec -T users wget -q -O /dev/null http://127.0.0.1/; then
+        healthy=1
+        break
+    fi
+    sleep 5
+done
+
+if [ "$healthy" -ne 1 ]; then
+    echo "Post-deployment health check failed; restoring previous application images where available."
+    if [ -n "$old_backend" ]; then
+        env BACKEND_IMAGE="$old_backend" ADMIN_IMAGE="${old_admin:-$ADMIN_IMAGE}" USERS_IMAGE="${old_users:-$USERS_IMAGE}" "${compose[@]}" up -d --no-deps backend admin users || true
+    fi
+    "${compose[@]}" logs --tail=100 backend admin users || true
+    exit 1
+fi
+echo "Backend and both frontend containers are healthy."
+'''
+                                writeFile file: 'reports/deploy-remote.sh', text: remoteDeployScript
+                                sh '''
+                                    set -eu
+                                    set +x
+                                    mkdir -p reports
+                                    : > reports/deploy.env
+                                    echo "BACKEND_IMAGE=$BACKEND_IMAGE:$IMAGE_TAG" >> reports/deploy.env
+                                    echo "ADMIN_IMAGE=$ADMIN_IMAGE:$IMAGE_TAG" >> reports/deploy.env
+                                    echo "USERS_IMAGE=$USERS_IMAGE:$IMAGE_TAG" >> reports/deploy.env
+                                    echo "APP_RUNTIME_ENV_FILE=$REMOTE_ENV_FILE" >> reports/deploy.env
+                                    echo "COMPOSE_PROJECT_NAME=$COMPOSE_PROJECT_NAME" >> reports/deploy.env
+                                    echo "MONGODB_VOLUME_NAME=$MONGODB_VOLUME_NAME" >> reports/deploy.env
+                                    echo "QDRANT_VOLUME_NAME=$QDRANT_VOLUME_NAME" >> reports/deploy.env
+                                    echo "PUBLIC_BIND_ADDRESS=$PUBLIC_BIND_ADDRESS" >> reports/deploy.env
+                                    echo "BACKEND_PORT=$BACKEND_PORT" >> reports/deploy.env
+                                    echo "ADMIN_PORT=$ADMIN_PORT" >> reports/deploy.env
+                                    echo "USERS_PORT=$USERS_PORT" >> reports/deploy.env
+                                    echo "OLLAMA_BASE_URL=$DEPLOY_OLLAMA_BASE_URL" >> reports/deploy.env
+
+                                    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "mkdir -p '$DEPLOY_PATH/uploads'"
+                                    scp -o BatchMode=yes -o StrictHostKeyChecking=yes docker-compose.deploy.yml "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/docker-compose.deploy.yml.tmp"
+                                    scp -o BatchMode=yes -o StrictHostKeyChecking=yes reports/deploy-remote.sh "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/deploy-remote.sh.tmp"
+                                    scp -o BatchMode=yes -o StrictHostKeyChecking=yes reports/deploy.env "$DEPLOY_USER@$DEPLOY_HOST:$DEPLOY_PATH/.jenkins-deploy.env.tmp"
+                                    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "mv '$DEPLOY_PATH/docker-compose.deploy.yml.tmp' '$DEPLOY_PATH/docker-compose.deploy.yml' && mv '$DEPLOY_PATH/deploy-remote.sh.tmp' '$DEPLOY_PATH/deploy-remote.sh' && mv '$DEPLOY_PATH/.jenkins-deploy.env.tmp' '$DEPLOY_PATH/.jenkins-deploy.env'"
+
+                                    printf '%s' "$DOCKERHUB_TOKEN" | ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "docker login --username '$DOCKERHUB_USER' --password-stdin"
+                                    ssh -o BatchMode=yes -o StrictHostKeyChecking=yes "$DEPLOY_USER@$DEPLOY_HOST" "DEPLOY_PATH='$DEPLOY_PATH' bash -s" < reports/deploy-remote.sh
+                                '''
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        stage('Post-Build') {
+            steps {
+                echo 'Build stages completed. Reports are archived in the post-build actions.'
+            }
+        }
+    }
+
+    post {
+        always {
+            junit testResults: 'reports/backend-junit.xml', allowEmptyResults: true
+            archiveArtifacts artifacts: 'reports/backend-junit.xml,reports/trivy-*.json,reports/trivy-*.txt', allowEmptyArchive: true, fingerprint: true
+            script {
+                if (params.DOCKERHUB_NAMESPACE ==~ /[a-z0-9][a-z0-9_-]*/ && env.IMAGE_TAG?.trim()) {
+                    sh '''
+                        set +e
+                        for image in "$DOCKERHUB_NAMESPACE/nmit-colloquium-backend:$IMAGE_TAG" "$DOCKERHUB_NAMESPACE/nmit-colloquium-admin:$IMAGE_TAG" "$DOCKERHUB_NAMESPACE/nmit-colloquium-users:$IMAGE_TAG"; do
+                            docker image rm "$image" >/dev/null 2>&1 || true
+                        done
+                    '''
+                }
+            }
+        }
+        success {
+            echo 'CI/CD pipeline completed successfully.'
+        }
+        failure {
+            echo 'CI/CD pipeline failed. Deployment is skipped when any required stage fails.'
+        }
+    }
+}

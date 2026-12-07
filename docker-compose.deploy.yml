@@ -1,0 +1,65 @@
+services:
+  mongodb:
+    image: mongo:7.0
+    container_name: nmit_colloquium_mongodb
+    restart: unless-stopped
+    volumes:
+      - mongodb_data:/data/db
+    networks:
+      - nmit_network
+
+  qdrant:
+    image: qdrant/qdrant:v1.9.0
+    container_name: nmit_colloquium_qdrant
+    restart: unless-stopped
+    volumes:
+      - qdrant_data:/qdrant/storage
+    networks:
+      - nmit_network
+
+  backend:
+    image: "${BACKEND_IMAGE:?Set BACKEND_IMAGE}"
+    container_name: nmit_colloquium_backend
+    restart: unless-stopped
+    env_file:
+      - "${APP_RUNTIME_ENV_FILE:?Set APP_RUNTIME_ENV_FILE to the existing server-side environment file}"
+    environment:
+      MONGODB_URI: mongodb://mongodb:27017
+      QDRANT_URL: http://qdrant:6333
+      OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-http://host.docker.internal:11434}"
+    ports:
+      - "${PUBLIC_BIND_ADDRESS:-0.0.0.0}:${BACKEND_PORT:-8000}:8000"
+    volumes:
+      - ./uploads:/app/uploads
+    depends_on:
+      - mongodb
+      - qdrant
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - nmit_network
+
+  admin:
+    image: "${ADMIN_IMAGE:?Set ADMIN_IMAGE}"
+    container_name: nmit_colloquium_admin
+    restart: unless-stopped
+    ports:
+      - "${PUBLIC_BIND_ADDRESS:-0.0.0.0}:${ADMIN_PORT:-5173}:80"
+
+  users:
+    image: "${USERS_IMAGE:?Set USERS_IMAGE}"
+    container_name: nmit_colloquium_users
+    restart: unless-stopped
+    ports:
+      - "${PUBLIC_BIND_ADDRESS:-0.0.0.0}:${USERS_PORT:-5174}:80"
+
+volumes:
+  # Set these to the current volume names on an existing EC2 deployment.
+  mongodb_data:
+    name: "${MONGODB_VOLUME_NAME:?Set the existing or chosen MongoDB volume name}"
+  qdrant_data:
+    name: "${QDRANT_VOLUME_NAME:?Set the existing or chosen Qdrant volume name}"
+
+networks:
+  nmit_network:
+    driver: bridge
