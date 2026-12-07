@@ -262,8 +262,8 @@ pipeline {
                     }
                     if (!(params.DEPLOY_HOST ==~ /[A-Za-z0-9.-]+/) ||
                         !(params.DEPLOY_USER ==~ /[A-Za-z_][A-Za-z0-9_-]*/) ||
-                        !(params.DEPLOY_PATH ==~ /\/[A-Za-z0-9_./-]+/) ||
-                        !(params.REMOTE_ENV_FILE ==~ /\/[A-Za-z0-9_./-]+/) ||
+                        !(params.DEPLOY_PATH ==~ /\/[A-Za-z0-9_.\/-]+/) ||
+                        !(params.REMOTE_ENV_FILE ==~ /\/[A-Za-z0-9_.\/-]+/) ||
                         !(params.COMPOSE_PROJECT_NAME ==~ /[a-z0-9][a-z0-9_-]*/) ||
                         !(params.MONGODB_VOLUME_NAME ==~ /[A-Za-z0-9][A-Za-z0-9_.-]*/) ||
                         !(params.QDRANT_VOLUME_NAME ==~ /[A-Za-z0-9][A-Za-z0-9_.-]*/)) {
