@@ -14,7 +14,7 @@ pipeline {
     }
 
     parameters {
-        string(name: 'DOCKERHUB_NAMESPACE', defaultValue: '', description: 'Docker Hub username or organization.')
+        string(name: 'DOCKERHUB_NAMESPACE', defaultValue: '', description: 'Optional Docker Hub username or organization override; otherwise uses the dockerhub-credentials username.')
         string(name: 'BACKEND_PUBLIC_URL', defaultValue: '', description: 'Browser-reachable API base URL, e.g. https://api.example.edu or http://EC2_PUBLIC_DNS:8000. No trailing slash.')
         string(name: 'SONAR_PROJECT_KEY', defaultValue: 'nmit-colloquium-ai', description: 'SonarQube project key.')
         string(name: 'TRIVY_SEVERITY', defaultValue: 'CRITICAL,HIGH', description: 'Comma-separated Trivy severities that fail the build.')
@@ -49,20 +49,28 @@ pipeline {
             steps {
                 deleteDir()
                 checkout scm
-                script {
-                    if (!(params.DOCKERHUB_NAMESPACE ==~ /[a-z0-9][a-z0-9_-]*/)) {
-                        error('Set DOCKERHUB_NAMESPACE to a lowercase Docker Hub username or organization.')
+                withCredentials([usernamePassword(
+                    credentialsId: 'dockerhub-credentials',
+                    usernameVariable: 'DOCKERHUB_USER',
+                    passwordVariable: 'DOCKERHUB_TOKEN'
+                )]) {
+                    script {
+                        def dockerNamespace = (params.DOCKERHUB_NAMESPACE?.trim() ?: env.DOCKERHUB_USER?.trim())?.toLowerCase(Locale.ROOT)
+                        if (!(dockerNamespace ==~ /[a-z0-9][a-z0-9_-]*/)) {
+                            error('Set DOCKERHUB_NAMESPACE to a valid Docker Hub username or organization, or configure the dockerhub-credentials username.')
+                        }
+                        if (!(params.BACKEND_PUBLIC_URL ==~ /https?:\/\/[^\/\s]+/)) {
+                            error('Set BACKEND_PUBLIC_URL to a browser-reachable http(s) URL without a path or trailing slash.')
+                        }
+                        env.IMAGE_TAG = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()
+                        def sourceBranch = env.BRANCH_NAME ?: (env.GIT_BRANCH ?: '').replaceFirst(/^origin\//, '')
+                        env.IS_MAIN_BRANCH = sourceBranch == 'main' ? 'true' : 'false'
+                        env.DOCKERHUB_NAMESPACE = dockerNamespace
+                        env.BACKEND_IMAGE = "${dockerNamespace}/nmit-colloquium-backend"
+                        env.ADMIN_IMAGE = "${dockerNamespace}/nmit-colloquium-admin"
+                        env.USERS_IMAGE = "${dockerNamespace}/nmit-colloquium-users"
+                        echo "Checked out ${env.IMAGE_TAG} from ${sourceBranch ?: 'the configured SCM branch'}."
                     }
-                    if (!(params.BACKEND_PUBLIC_URL ==~ /https?:\/\/[^\/\s]+/)) {
-                        error('Set BACKEND_PUBLIC_URL to a browser-reachable http(s) URL without a path or trailing slash.')
-                    }
-                    env.IMAGE_TAG = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()
-                    def sourceBranch = env.BRANCH_NAME ?: (env.GIT_BRANCH ?: '').replaceFirst(/^origin\//, '')
-                    env.IS_MAIN_BRANCH = sourceBranch == 'main' ? 'true' : 'false'
-                    env.BACKEND_IMAGE = "${params.DOCKERHUB_NAMESPACE}/nmit-colloquium-backend"
-                    env.ADMIN_IMAGE = "${params.DOCKERHUB_NAMESPACE}/nmit-colloquium-admin"
-                    env.USERS_IMAGE = "${params.DOCKERHUB_NAMESPACE}/nmit-colloquium-users"
-                    echo "Checked out ${env.IMAGE_TAG} from ${sourceBranch ?: 'the configured SCM branch'}."
                 }
             }
         }
@@ -395,7 +403,7 @@ echo "Backend and both frontend containers are healthy."
             junit testResults: 'reports/backend-junit.xml', allowEmptyResults: true
             archiveArtifacts artifacts: 'reports/backend-junit.xml,reports/trivy-*.json,reports/trivy-*.txt', allowEmptyArchive: true, fingerprint: true
             script {
-                if (params.DOCKERHUB_NAMESPACE ==~ /[a-z0-9][a-z0-9_-]*/ && env.IMAGE_TAG?.trim()) {
+                if (env.DOCKERHUB_NAMESPACE?.trim() && env.IMAGE_TAG?.trim()) {
                     sh '''
                         set +e
                         for image in "$DOCKERHUB_NAMESPACE/nmit-colloquium-backend:$IMAGE_TAG" "$DOCKERHUB_NAMESPACE/nmit-colloquium-admin:$IMAGE_TAG" "$DOCKERHUB_NAMESPACE/nmit-colloquium-users:$IMAGE_TAG"; do
