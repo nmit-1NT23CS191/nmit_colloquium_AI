@@ -389,14 +389,17 @@ pipeline {
                             shift 3
                             json_report="reports/${report_name}.json"
                             text_report="reports/${report_name}.txt"
-                            scan_status=0
-                            trivy "$scanner" --cache-dir "$TRIVY_CACHE_DIR" "$@" --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format json --output "$json_report" "$target" || scan_status=$?
-                            if ! trivy convert --format table --output "$text_report" "$json_report"; then
-                                echo "Failed to render the Trivy report for $target." >&2
-                                return 2
+                            json_status=0
+                            trivy "$scanner" --cache-dir "$TRIVY_CACHE_DIR" "$@" --severity "$TRIVY_SEVERITY" --exit-code 0 --format json --output "$json_report" "$target" || json_status=$?
+                            if [ "$json_status" -ne 0 ]; then
+                                echo "Trivy JSON scan failed for $target (exit status $json_status)." >&2
+                                return "$json_status"
                             fi
-                            if [ "$scan_status" -ne 0 ]; then
-                                return "$scan_status"
+                            table_status=0
+                            trivy "$scanner" --cache-dir "$TRIVY_CACHE_DIR" "$@" --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format table --output "$text_report" "$target" || table_status=$?
+                            if [ "$table_status" -ne 0 ]; then
+                                echo "Trivy table scan failed or found policy violations for $target (exit status $table_status)." >&2
+                                return "$table_status"
                             fi
                             return 0
                         }
@@ -456,14 +459,17 @@ pipeline {
                     scan_report() {
                         target="$1"
                         report_name="$2"
-                        scan_status=0
-                        trivy image --cache-dir "$TRIVY_CACHE_DIR" --scanners vuln --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format json --output "reports/${report_name}.json" "$target" || scan_status=$?
-                        if ! trivy convert --format table --output "reports/${report_name}.txt" "reports/${report_name}.json"; then
-                            echo "Failed to render the Trivy image report for $target." >&2
-                            return 2
+                        json_status=0
+                        trivy image --cache-dir "$TRIVY_CACHE_DIR" --scanners vuln --severity "$TRIVY_SEVERITY" --exit-code 0 --format json --output "reports/${report_name}.json" "$target" || json_status=$?
+                        if [ "$json_status" -ne 0 ]; then
+                            echo "Trivy JSON image scan failed for $target (exit status $json_status)." >&2
+                            return "$json_status"
                         fi
-                        if [ "$scan_status" -ne 0 ]; then
-                            return "$scan_status"
+                        table_status=0
+                        trivy image --cache-dir "$TRIVY_CACHE_DIR" --scanners vuln --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format table --output "reports/${report_name}.txt" "$target" || table_status=$?
+                        if [ "$table_status" -ne 0 ]; then
+                            echo "Trivy table image scan failed or found policy violations for $target (exit status $table_status)." >&2
+                            return "$table_status"
                         fi
                         return 0
                     }
