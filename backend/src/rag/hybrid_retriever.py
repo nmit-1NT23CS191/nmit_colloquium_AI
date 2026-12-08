@@ -136,11 +136,12 @@ class BM25IndexManager:
         if not q_tokens:
             return []
 
+        query_token_set = set(q_tokens)
         scores = self.bm25.get_scores(q_tokens)
         results = []
 
         for idx, score in enumerate(scores):
-            if score <= 0.0:
+            if not query_token_set.intersection(self.tokenized_corpus[idx]):
                 continue
             chunk = self.chunks[idx].copy()
             # Apply metadata filters if provided
