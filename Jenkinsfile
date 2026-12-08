@@ -1,6 +1,9 @@
 pipeline {
     agent {
-        label 'linux-docker'
+        node {
+            label 'linux-docker'
+            customWorkspace '/mnt/sonar-data/jenkins-workspaces/NMIT-Colloquium-CI-CD'
+        }
     }
 
     tools {
@@ -46,7 +49,8 @@ pipeline {
         PIP_RETRIES = '10'
         PIP_TIMEOUT = '120'
         PIP_RESUME_RETRIES = '0'
-        TMPDIR = '/var/tmp'
+        TMPDIR = '/mnt/sonar-data/tmp'
+        NPM_CACHE_DIR = '/mnt/sonar-data/npm-cache'
         TRIVY_CACHE_DIR = '/mnt/sonar-data/trivy-cache'
     }
 
@@ -56,6 +60,20 @@ pipeline {
                 timeout(time: 10, unit: 'MINUTES')
             }
             steps {
+                sh '''
+                    set -eu
+                    if [ ! -d /mnt/sonar-data ]; then
+                        echo "Required workspace mount /mnt/sonar-data is not available." >&2
+                        exit 1
+                    fi
+                    data_mount=$(df -Pm /mnt/sonar-data | awk 'NR == 2 {print $6}')
+                    workspace_mount=$(df -Pm "$WORKSPACE" | awk 'NR == 2 {print $6}')
+                    if [ "$data_mount" != "/mnt/sonar-data" ] || [ "$workspace_mount" != "/mnt/sonar-data" ]; then
+                        echo "Jenkins workspace and CI caches must use the dedicated /mnt/sonar-data mount (mounts: data=$data_mount, workspace=$workspace_mount)." >&2
+                        exit 1
+                    fi
+                    mkdir -p "$TMPDIR" "$NPM_CACHE_DIR" "$TRIVY_CACHE_DIR"
+                '''
                 deleteDir()
                 checkout scm
                 withCredentials([usernamePassword(
@@ -91,15 +109,15 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-                    env | grep -E '^(PIP_RETRIES|PIP_TIMEOUT|PIP_RESUME_RETRIES|PIP_NO_CACHE_DIR|TMPDIR)=' | sort
+                    env | grep -E '^(PIP_RETRIES|PIP_TIMEOUT|PIP_RESUME_RETRIES|PIP_NO_CACHE_DIR|TMPDIR|NPM_CACHE_DIR)=' | sort
                     echo "Checking available disk space..."
-                    df -h / /var/tmp
+                    df -h "$WORKSPACE" "$TMPDIR" "$NPM_CACHE_DIR" /mnt/sonar-data
                     echo "Current Docker storage usage:"
                     docker system df
                     min_free_mb=4096
-                    available_mb=$(df -Pm / | awk 'NR == 2 {print $4}')
+                    available_mb=$(df -Pm /mnt/sonar-data | awk 'NR == 2 {print $4}')
                     if [ "$available_mb" -lt "$min_free_mb" ]; then
-                        echo "Insufficient disk space: ${available_mb} MiB available; at least ${min_free_mb} MiB is required before installing CI dependencies." >&2
+                        echo "Insufficient disk space on /mnt/sonar-data: ${available_mb} MiB available; at least ${min_free_mb} MiB is required before installing CI dependencies." >&2
                         exit 1
                     fi
                     echo "Checking Python and Node versions..."
@@ -111,7 +129,7 @@ pipeline {
                     echo "Upgrading pip..."
                     .venv-ci/bin/python -m pip install --no-cache-dir --retries "$PIP_RETRIES" --timeout "$PIP_TIMEOUT" --upgrade pip
                     echo "Downloading SymPy wheel with curl..."
-                    sympy_dir="$(mktemp -d /var/tmp/sympy-1.14.0.XXXXXX)"
+                    sympy_dir="$(mktemp -d "$TMPDIR/sympy-1.14.0.XXXXXX")"
                     sympy_wheel="$sympy_dir/sympy-1.14.0-py3-none-any.whl"
                     trap 'rm -f "$sympy_wheel"; rmdir "$sympy_dir" 2>/dev/null || true' EXIT
                     curl -fL --retry 5 -o "$sympy_wheel" https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
@@ -123,14 +141,14 @@ pipeline {
                     echo "Installing backend dependencies..."
                     .venv-ci/bin/python -m pip install --no-cache-dir --retries "$PIP_RETRIES" --timeout "$PIP_TIMEOUT" -r backend/requirements.txt bcrypt
                     echo "Installing Admin frontend dependencies..."
-                    npm --prefix frontend/admin ci --fetch-retries=5 --fetch-timeout=120000
+                    npm --prefix frontend/admin --cache "$NPM_CACHE_DIR" ci --fetch-retries=5 --fetch-timeout=120000
                     echo "Installing Users frontend dependencies..."
-                    npm --prefix frontend/users ci --fetch-retries=5 --fetch-timeout=120000
+                    npm --prefix frontend/users --cache "$NPM_CACHE_DIR" ci --fetch-retries=5 --fetch-timeout=120000
                     echo "Dependency installation completed."
-                    df -h / /var/tmp
-                    available_mb=$(df -Pm / | awk 'NR == 2 {print $4}')
+                    df -h "$WORKSPACE" "$TMPDIR" "$NPM_CACHE_DIR" /mnt/sonar-data
+                    available_mb=$(df -Pm /mnt/sonar-data | awk 'NR == 2 {print $4}')
                     if [ "$available_mb" -lt "$min_free_mb" ]; then
-                        echo "Dependency installation left only ${available_mb} MiB free; at least ${min_free_mb} MiB is required for analysis and Docker builds." >&2
+                        echo "Dependency installation left only ${available_mb} MiB free on /mnt/sonar-data; at least ${min_free_mb} MiB is required for analysis and Docker builds." >&2
                         exit 1
                     fi
                 '''
@@ -358,7 +376,7 @@ pipeline {
                         fi
                         mkdir -p "$TRIVY_CACHE_DIR"
                         echo "Disk space before Trivy scan:"
-                        df -h / /mnt/sonar-data
+                        df -h "$WORKSPACE" /mnt/sonar-data
                         available_mb=$(df -Pm /mnt/sonar-data | awk 'NR == 2 {print $4}')
                         if [ "$available_mb" -lt 1024 ]; then
                             echo "Insufficient space for the Trivy cache: ${available_mb} MiB available on /mnt/sonar-data; at least 1024 MiB is required." >&2
@@ -415,15 +433,21 @@ pipeline {
                         docker stop sonarqube >/dev/null
                     fi
                     mkdir -p reports
+                    docker_root="$(docker info --format '{{.DockerRootDir}}')"
+                    if [ -z "$docker_root" ] || [ ! -d "$docker_root" ]; then
+                        echo "Could not determine Docker's data root for a safe disk-space check." >&2
+                        exit 1
+                    fi
                     min_free_mb=4096
-                    available_mb=$(df -Pm / | awk 'NR == 2 {print $4}')
+                    available_mb=$(df -Pm "$docker_root" | awk 'NR == 2 {print $4}')
                     if [ "$available_mb" -lt "$min_free_mb" ]; then
-                        echo "Insufficient disk space for Docker builds: ${available_mb} MiB available; at least ${min_free_mb} MiB is required." >&2
-                        df -h /
+                        echo "Insufficient disk space for Docker builds: ${available_mb} MiB available on $docker_root; at least ${min_free_mb} MiB is required." >&2
+                        df -h "$WORKSPACE" "$docker_root" /mnt/sonar-data
                         docker system df || true
                         exit 1
                     fi
                     echo "Docker storage usage before build:"
+                    df -h "$WORKSPACE" "$docker_root" /mnt/sonar-data
                     docker system df
                     docker build -f backend/Dockerfile -t "$BACKEND_IMAGE:$IMAGE_TAG" backend
                     docker build -f frontend/admin/Dockerfile -t "$ADMIN_IMAGE:$IMAGE_TAG" frontend/admin
@@ -452,7 +476,7 @@ pipeline {
                     done
                     echo "Docker storage usage after build and image scans:"
                     docker system df
-                    df -h /
+                    df -h "$WORKSPACE" "$docker_root" /mnt/sonar-data
                     if [ "$image_scan_status" -ne 0 ]; then
                         echo "At least one Docker image failed the Trivy HIGH/CRITICAL policy or report generation." >&2
                         exit 1
