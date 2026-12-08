@@ -20,7 +20,7 @@ pipeline {
         string(name: 'TRIVY_SEVERITY', defaultValue: 'CRITICAL,HIGH', description: 'Comma-separated Trivy severities that fail the build.')
         string(name: 'TRIVY_EXIT_CODE', defaultValue: '1', description: 'Trivy failure exit code; use 1 to block on policy violations.')
 
-        string(name: 'TEST_MONGODB_DATABASE', defaultValue: 'Colloquium_ai_CI', description: 'Dedicated disposable CI database. Must end in _CI or _test; never use production.')
+        string(name: 'TEST_MONGODB_DATABASE', defaultValue: 'Colloquium_ai_CI', description: 'In-memory MongoMock database name for isolated CI tests; must end in _CI or _test.')
         string(name: 'TEST_QDRANT_URL', defaultValue: 'http://127.0.0.1:6333', description: 'Qdrant endpoint for isolated CI data; defaults to the Jenkins host Qdrant service.')
         string(name: 'TEST_QDRANT_COLLECTION', defaultValue: 'colloquium_chunks_ci', description: 'Dedicated Qdrant collection for CI tests.')
         string(name: 'TEST_OLLAMA_BASE_URL', defaultValue: 'http://127.0.0.1:11434', description: 'Ollama endpoint with the configured models available; defaults to the Jenkins host Ollama service.')
@@ -144,7 +144,7 @@ pipeline {
                     echo "$status" > reports/frontend-status
                 '''
                 script {
-                    // The integration suite inserts and deletes fixed IDs; always use isolated CI services.
+                    // Tests insert fixed IDs, so keep MongoDB and Qdrant data isolated from production.
                     if (!(params.TEST_MONGODB_DATABASE.toLowerCase().endsWith('_ci') ||
                           params.TEST_MONGODB_DATABASE.toLowerCase().endsWith('_test'))) {
                         error('TEST_MONGODB_DATABASE must be a dedicated database ending in _CI or _test.')
@@ -156,23 +156,16 @@ pipeline {
                         error('TEST_QDRANT_COLLECTION must be an isolated collection ending in _CI or _test.')
                     }
 
-                    def testBindings = [
-                        string(credentialsId: 'ci-mongodb-uri', variable: 'TEST_MONGODB_URI')
-                    ]
-                    if (params.TEST_QDRANT_API_KEY_CREDENTIAL_ID?.trim()) {
-                        testBindings << string(
-                            credentialsId: params.TEST_QDRANT_API_KEY_CREDENTIAL_ID.trim(),
-                            variable: 'TEST_QDRANT_API_KEY'
-                        )
-                    }
-
-                    withCredentials(testBindings) {
-                        withEnv([
+                    def testEnvironment = [
+                            'CI_USE_MONGOMOCK=true',
+                            'MONGODB_URI=mongodb://127.0.0.1:27017',
                             "TEST_MONGODB_DATABASE=${params.TEST_MONGODB_DATABASE}",
                             "TEST_QDRANT_URL=${testQdrantUrl}",
                             "TEST_QDRANT_COLLECTION=${params.TEST_QDRANT_COLLECTION}",
                             "TEST_OLLAMA_BASE_URL=${testOllamaBaseUrl}"
-                        ]) {
+                    ]
+                    def runBackendTests = {
+                        withEnv(testEnvironment) {
                             sh '''
                                 set -eu
                                 set +x
@@ -192,7 +185,6 @@ pipeline {
                                 }
                                 trap cleanup_test_services EXIT
 
-                                export MONGODB_URI="$TEST_MONGODB_URI"
                                 export MONGODB_DATABASE="$TEST_MONGODB_DATABASE"
                                 export QDRANT_URL="$TEST_QDRANT_URL"
                                 export QDRANT_COLLECTION="$TEST_QDRANT_COLLECTION"
@@ -235,6 +227,16 @@ pipeline {
                                 set -e
                             '''
                         }
+                    }
+                    if (params.TEST_QDRANT_API_KEY_CREDENTIAL_ID?.trim()) {
+                        withCredentials([string(
+                            credentialsId: params.TEST_QDRANT_API_KEY_CREDENTIAL_ID.trim(),
+                            variable: 'TEST_QDRANT_API_KEY'
+                        )]) {
+                            runBackendTests()
+                        }
+                    } else {
+                        runBackendTests()
                     }
                     if (readFile('reports/frontend-status').trim() != '0') {
                         error('One or more frontend lint/build commands failed.')
