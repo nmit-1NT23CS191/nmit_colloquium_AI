@@ -43,6 +43,9 @@ pipeline {
     environment {
         SONARQUBE_SERVER = 'SonarQube'
         PIP_NO_CACHE_DIR = '1'
+        PIP_RETRIES = '10'
+        PIP_TIMEOUT = '120'
+        PIP_RESUME_RETRIES = '15'
         TMPDIR = '/var/tmp'
     }
 
