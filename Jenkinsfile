@@ -203,7 +203,7 @@ pipeline {
                             sh 'sonar-scanner -Dsonar.projectKey="$SONAR_PROJECT_KEY" -Dsonar.scanner.socketTimeout=300'
                         }
                     }
-                    timeout(time: 5, unit: 'MINUTES') {
+                    timeout(time: 15, unit: 'MINUTES') {
                         waitForQualityGate abortPipeline: true
                     }
                 }
