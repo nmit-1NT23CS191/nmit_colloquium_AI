@@ -18,7 +18,7 @@ pipeline {
         string(name: 'BACKEND_PUBLIC_URL', defaultValue: '', description: 'Browser-reachable API base URL, e.g. https://api.example.edu or http://EC2_PUBLIC_DNS:8000. No trailing slash.')
         string(name: 'SONAR_PROJECT_KEY', defaultValue: 'nmit-colloquium-ai', description: 'SonarQube project key.')
         string(name: 'TRIVY_SEVERITY', defaultValue: 'CRITICAL,HIGH', description: 'Comma-separated Trivy severities that fail the build.')
-        string(name: 'TRIVY_EXIT_CODE', defaultValue: '1', description: 'Trivy failure exit code; use 1 to block on policy violations.')
+        string(name: 'TRIVY_EXIT_CODE', defaultValue: '1', description: 'Must remain 1 to fail the build when policy vulnerabilities are found.')
 
         string(name: 'TEST_MONGODB_DATABASE', defaultValue: 'Colloquium_ai_CI', description: 'In-memory MongoMock database name for isolated CI tests; must end in _CI or _test.')
         string(name: 'TEST_QDRANT_URL', defaultValue: 'http://127.0.0.1:6333', description: 'Qdrant endpoint for isolated CI data; defaults to the Jenkins host Qdrant service.')
@@ -47,10 +47,14 @@ pipeline {
         PIP_TIMEOUT = '120'
         PIP_RESUME_RETRIES = '0'
         TMPDIR = '/var/tmp'
+        TRIVY_CACHE_DIR = '/mnt/sonar-data/trivy-cache'
     }
 
     stages {
         stage('Checkout') {
+            options {
+                timeout(time: 10, unit: 'MINUTES')
+            }
             steps {
                 deleteDir()
                 checkout scm
@@ -81,12 +85,23 @@ pipeline {
         }
 
         stage('Dependency Installation') {
+            options {
+                timeout(time: 45, unit: 'MINUTES')
+            }
             steps {
                 sh '''
                     set -eu
                     env | grep -E '^(PIP_RETRIES|PIP_TIMEOUT|PIP_RESUME_RETRIES|PIP_NO_CACHE_DIR|TMPDIR)=' | sort
                     echo "Checking available disk space..."
                     df -h / /var/tmp
+                    echo "Current Docker storage usage:"
+                    docker system df
+                    min_free_mb=4096
+                    available_mb=$(df -Pm / | awk 'NR == 2 {print $4}')
+                    if [ "$available_mb" -lt "$min_free_mb" ]; then
+                        echo "Insufficient disk space: ${available_mb} MiB available; at least ${min_free_mb} MiB is required before installing CI dependencies." >&2
+                        exit 1
+                    fi
                     echo "Checking Python and Node versions..."
                     python3 -c 'import sys; assert sys.version_info >= (3, 10), sys.version'
                     node --version
@@ -94,7 +109,7 @@ pipeline {
                     echo "Creating Python virtual environment..."
                     python3 -m venv .venv-ci
                     echo "Upgrading pip..."
-                    .venv-ci/bin/python -m pip install --no-cache-dir --upgrade pip
+                    .venv-ci/bin/python -m pip install --no-cache-dir --retries "$PIP_RETRIES" --timeout "$PIP_TIMEOUT" --upgrade pip
                     echo "Downloading SymPy wheel with curl..."
                     sympy_dir="$(mktemp -d /var/tmp/sympy-1.14.0.XXXXXX)"
                     sympy_wheel="$sympy_dir/sympy-1.14.0-py3-none-any.whl"
@@ -106,18 +121,26 @@ pipeline {
                     rmdir "$sympy_dir"
                     trap - EXIT
                     echo "Installing backend dependencies..."
-                    .venv-ci/bin/python -m pip install -r backend/requirements.txt bcrypt
+                    .venv-ci/bin/python -m pip install --no-cache-dir --retries "$PIP_RETRIES" --timeout "$PIP_TIMEOUT" -r backend/requirements.txt bcrypt
                     echo "Installing Admin frontend dependencies..."
-                    npm --prefix frontend/admin ci
+                    npm --prefix frontend/admin ci --fetch-retries=5 --fetch-timeout=120000
                     echo "Installing Users frontend dependencies..."
-                    npm --prefix frontend/users ci
+                    npm --prefix frontend/users ci --fetch-retries=5 --fetch-timeout=120000
                     echo "Dependency installation completed."
                     df -h / /var/tmp
+                    available_mb=$(df -Pm / | awk 'NR == 2 {print $4}')
+                    if [ "$available_mb" -lt "$min_free_mb" ]; then
+                        echo "Dependency installation left only ${available_mb} MiB free; at least ${min_free_mb} MiB is required for analysis and Docker builds." >&2
+                        exit 1
+                    fi
                 '''
             }
         }
 
         stage('Build and Test') {
+            options {
+                timeout(time: 45, unit: 'MINUTES')
+            }
             steps {
                 sh '''
                     set -eu
@@ -141,6 +164,11 @@ pipeline {
                     for result in "$admin_lint" "$admin_build" "$users_lint" "$users_build"; do
                         if [ "$result" -ne 0 ]; then status=1; fi
                     done
+                    if [ "$admin_build" -eq 0 ] && [ "$users_build" -eq 0 ]; then
+                        if ! node scripts/configure-frontend-assets.mjs "$BACKEND_PUBLIC_URL" frontend/admin/dist frontend/users/dist; then
+                            status=1
+                        fi
+                    fi
                     echo "$status" > reports/frontend-status
                 '''
                 script {
@@ -249,6 +277,9 @@ pipeline {
         }
 
         stage('SonarQube Analysis') {
+            options {
+                timeout(time: 50, unit: 'MINUTES')
+            }
             steps {
                 script {
                     sh '''
@@ -275,13 +306,17 @@ pipeline {
                     withSonarQubeEnv(env.SONARQUBE_SERVER) {
                         withEnv([
                             "PATH+SONAR=${scannerHome}/bin",
-                            'SONAR_SCANNER_JAVA_OPTS=-Xmx384m'
+                            'SONAR_SCANNER_JAVA_OPTS=-Xmx384m',
+                            'SONAR_SCANNER_OPTS=-Xmx384m'
                         ]) {
                             sh 'sonar-scanner -Dsonar.projectKey="$SONAR_PROJECT_KEY" -Dsonar.scanner.socketTimeout=300'
                         }
                     }
-                    timeout(time: 15, unit: 'MINUTES') {
-                        waitForQualityGate abortPipeline: true
+                    def qualityGate = timeout(time: 25, unit: 'MINUTES') {
+                        waitForQualityGate()
+                    }
+                    if (!qualityGate || qualityGate.status != 'OK') {
+                        error("SonarQube Quality Gate did not pass (status: ${qualityGate?.status ?: 'no result'}); deployment is blocked.")
                     }
                 }
             }
@@ -299,13 +334,16 @@ pipeline {
         }
 
         stage('Trivy Security Scan') {
+            options {
+                timeout(time: 30, unit: 'MINUTES')
+            }
             steps {
                 script {
                     if (!(params.TRIVY_SEVERITY ==~ /(?i)(UNKNOWN|LOW|MEDIUM|HIGH|CRITICAL)(,(UNKNOWN|LOW|MEDIUM|HIGH|CRITICAL))*/)) {
                         error('TRIVY_SEVERITY must be a comma-separated list of UNKNOWN, LOW, MEDIUM, HIGH, or CRITICAL.')
                     }
-                    if (!(params.TRIVY_EXIT_CODE in ['0', '1'])) {
-                        error('TRIVY_EXIT_CODE must be 0 or 1.')
+                    if (params.TRIVY_EXIT_CODE != '1') {
+                        error('TRIVY_EXIT_CODE must be 1 so policy findings cannot be silently allowed.')
                     }
                     env.TRIVY_SEVERITY = params.TRIVY_SEVERITY.toUpperCase()
                     sh '''
@@ -315,14 +353,65 @@ pipeline {
                             docker stop sonarqube >/dev/null
                         fi
                         mkdir -p reports
-                        trivy fs --scanners vuln,misconfig,secret --skip-dirs .git --skip-dirs .venv-ci --skip-dirs node_modules --skip-dirs backend/qdrant_storage --skip-dirs backend/uploads --skip-dirs frontend/admin/dist --skip-dirs frontend/users/dist --severity "$TRIVY_SEVERITY" --exit-code 0 --format json --output reports/trivy-fs.json .
-                        trivy fs --scanners vuln,misconfig,secret --skip-dirs .git --skip-dirs .venv-ci --skip-dirs node_modules --skip-dirs backend/qdrant_storage --skip-dirs backend/uploads --skip-dirs frontend/admin/dist --skip-dirs frontend/users/dist --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format table --output reports/trivy-fs.txt .
+                        if [ ! -d /mnt/sonar-data ]; then
+                            echo "Required Trivy cache mount /mnt/sonar-data is not available." >&2
+                            exit 1
+                        fi
+                        cache_mount=$(df -Pm /mnt/sonar-data | awk 'NR == 2 {print $6}')
+                        if [ "$cache_mount" != "/mnt/sonar-data" ]; then
+                            echo "Trivy cache path is not on its dedicated /mnt/sonar-data mount (found: $cache_mount)." >&2
+                            exit 1
+                        fi
+                        mkdir -p "$TRIVY_CACHE_DIR"
+                        echo "Disk space before Trivy scan:"
+                        df -h / /mnt/sonar-data
+                        available_mb=$(df -Pm /mnt/sonar-data | awk 'NR == 2 {print $4}')
+                        if [ "$available_mb" -lt 1024 ]; then
+                            echo "Insufficient space for the Trivy cache: ${available_mb} MiB available on /mnt/sonar-data; at least 1024 MiB is required." >&2
+                            exit 1
+                        fi
+                        scan_report() {
+                            scanner="$1"
+                            target="$2"
+                            report_name="$3"
+                            shift 3
+                            json_report="reports/${report_name}.json"
+                            text_report="reports/${report_name}.txt"
+                            scan_status=0
+                            trivy "$scanner" --cache-dir "$TRIVY_CACHE_DIR" "$@" --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format json --output "$json_report" "$target" || scan_status=$?
+                            if ! trivy convert --format table --output "$text_report" "$json_report"; then
+                                echo "Failed to render the Trivy report for $target." >&2
+                                return 2
+                            fi
+                            if [ "$scan_status" -ne 0 ]; then
+                                return "$scan_status"
+                            fi
+                            return 0
+                        }
+                        scan_report fs . trivy-fs \
+                            --scanners vuln,misconfig,secret \
+                            --skip-dirs .git \
+                            --skip-dirs .venv-ci \
+                            --skip-dirs .venv \
+                            --skip-dirs venv \
+                            --skip-dirs node_modules \
+                            --skip-dirs backend/qdrant_storage \
+                            --skip-dirs backend/uploads \
+                            --skip-dirs backend/.pytest_cache \
+                            --skip-dirs frontend/admin/dist \
+                            --skip-dirs frontend/users/dist \
+                            --skip-dirs frontend/admin/build \
+                            --skip-dirs frontend/users/build \
+                            --skip-dirs reports
                     '''
                 }
             }
         }
 
         stage('Docker Build') {
+            options {
+                timeout(time: 45, unit: 'MINUTES')
+            }
             steps {
                 // Frontend API URLs are rewritten only in bundled assets; repository source remains unchanged.
                 sh '''
@@ -332,20 +421,56 @@ pipeline {
                         docker stop sonarqube >/dev/null
                     fi
                     mkdir -p reports
+                    min_free_mb=4096
+                    available_mb=$(df -Pm / | awk 'NR == 2 {print $4}')
+                    if [ "$available_mb" -lt "$min_free_mb" ]; then
+                        echo "Insufficient disk space for Docker builds: ${available_mb} MiB available; at least ${min_free_mb} MiB is required." >&2
+                        df -h /
+                        docker system df || true
+                        exit 1
+                    fi
+                    echo "Docker storage usage before build:"
+                    docker system df
                     docker build -f backend/Dockerfile -t "$BACKEND_IMAGE:$IMAGE_TAG" backend
-                    docker build -f frontend/admin/Dockerfile --build-arg BACKEND_PUBLIC_URL="$BACKEND_PUBLIC_URL" -t "$ADMIN_IMAGE:$IMAGE_TAG" frontend/admin
-                    docker build -f frontend/users/Dockerfile --build-arg BACKEND_PUBLIC_URL="$BACKEND_PUBLIC_URL" -t "$USERS_IMAGE:$IMAGE_TAG" frontend/users
+                    docker build -f frontend/admin/Dockerfile -t "$ADMIN_IMAGE:$IMAGE_TAG" frontend/admin
+                    docker build -f frontend/users/Dockerfile -t "$USERS_IMAGE:$IMAGE_TAG" frontend/users
 
+                    scan_report() {
+                        target="$1"
+                        report_name="$2"
+                        scan_status=0
+                        trivy image --cache-dir "$TRIVY_CACHE_DIR" --scanners vuln --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format json --output "reports/${report_name}.json" "$target" || scan_status=$?
+                        if ! trivy convert --format table --output "reports/${report_name}.txt" "reports/${report_name}.json"; then
+                            echo "Failed to render the Trivy image report for $target." >&2
+                            return 2
+                        fi
+                        if [ "$scan_status" -ne 0 ]; then
+                            return "$scan_status"
+                        fi
+                        return 0
+                    }
+                    image_scan_status=0
                     for image in "$BACKEND_IMAGE:$IMAGE_TAG" "$ADMIN_IMAGE:$IMAGE_TAG" "$USERS_IMAGE:$IMAGE_TAG"; do
                         report_name=$(printf '%s' "$image" | tr '/:' '__')
-                        trivy image --severity "$TRIVY_SEVERITY" --exit-code 0 --format json --output "reports/trivy-image-$report_name.json" "$image"
-                        trivy image --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format table --output "reports/trivy-image-$report_name.txt" "$image"
+                        if ! scan_report "$image" "trivy-image-$report_name"; then
+                            image_scan_status=1
+                        fi
                     done
+                    echo "Docker storage usage after build and image scans:"
+                    docker system df
+                    df -h /
+                    if [ "$image_scan_status" -ne 0 ]; then
+                        echo "At least one Docker image failed the Trivy HIGH/CRITICAL policy or report generation." >&2
+                        exit 1
+                    fi
                 '''
             }
         }
 
         stage('Docker Hub Push') {
+            options {
+                timeout(time: 20, unit: 'MINUTES')
+            }
             steps {
                 withCredentials([usernamePassword(
                     credentialsId: 'dockerhub-credentials',
@@ -375,6 +500,9 @@ pipeline {
         }
 
         stage('Deploy to AWS EC2') {
+            options {
+                timeout(time: 30, unit: 'MINUTES')
+            }
             when {
                 expression { env.IS_MAIN_BRANCH == 'true' }
             }
@@ -517,6 +645,9 @@ echo "Backend and both frontend containers are healthy."
         }
 
         stage('Post-Build') {
+            options {
+                timeout(time: 5, unit: 'MINUTES')
+            }
             steps {
                 echo 'Build stages completed. Reports are archived in the post-build actions.'
             }
@@ -537,6 +668,7 @@ echo "Backend and both frontend containers are healthy."
                     '''
                 }
             }
+            deleteDir()
         }
         success {
             echo 'CI/CD pipeline completed successfully.'
