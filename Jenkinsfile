@@ -43,9 +43,9 @@ pipeline {
     environment {
         SONARQUBE_SERVER = 'SonarQube'
         PIP_NO_CACHE_DIR = '1'
-        PIP_RETRIES = '10'
-        PIP_TIMEOUT = '120'
-        PIP_RESUME_RETRIES = '0'
+        PIP_RETRIES = '20'
+        PIP_TIMEOUT = '180'
+        PIP_RESUME_RETRIES = '20'
         TMPDIR = '/var/tmp'
     }
 
@@ -85,15 +85,23 @@ pipeline {
                 sh '''
                     set -eu
                     env | grep -E '^(PIP_RETRIES|PIP_TIMEOUT|PIP_RESUME_RETRIES|PIP_NO_CACHE_DIR|TMPDIR)=' | sort
+                    echo "Checking available disk space..."
                     df -h / /var/tmp
+                    echo "Checking Python and Node versions..."
                     python3 -c 'import sys; assert sys.version_info >= (3, 10), sys.version'
                     node --version
+                    npm --version
+                    echo "Creating Python virtual environment..."
                     python3 -m venv .venv-ci
-                    .venv-ci/bin/python -m pip install --upgrade pip
-                    .venv-ci/bin/python -m pip install -r backend/requirements.txt bcrypt
-                    df -h / /var/tmp
+                    echo "Upgrading pip..."
+                    .venv-ci/bin/python -m pip install --retries 20 --timeout 180 --no-cache-dir --upgrade pip
+                    echo "Installing backend dependencies..."
+                    .venv-ci/bin/python -m pip install --retries 20 --timeout 180 --resume-retries 20 --no-cache-dir -r backend/requirements.txt bcrypt
+                    echo "Installing Admin frontend dependencies..."
                     npm --prefix frontend/admin ci
+                    echo "Installing Users frontend dependencies..."
                     npm --prefix frontend/users ci
+                    echo "Dependency installation completed."
                     df -h / /var/tmp
                 '''
             }
