@@ -21,9 +21,9 @@ pipeline {
         string(name: 'TRIVY_EXIT_CODE', defaultValue: '1', description: 'Trivy failure exit code; use 1 to block on policy violations.')
 
         string(name: 'TEST_MONGODB_DATABASE', defaultValue: 'Colloquium_ai_CI', description: 'Dedicated disposable CI database. Must end in _CI or _test; never use production.')
-        string(name: 'TEST_QDRANT_URL', defaultValue: '', description: 'Qdrant endpoint for isolated CI data.')
+        string(name: 'TEST_QDRANT_URL', defaultValue: 'http://127.0.0.1:6333', description: 'Qdrant endpoint for isolated CI data; defaults to the Jenkins host Qdrant service.')
         string(name: 'TEST_QDRANT_COLLECTION', defaultValue: 'colloquium_chunks_ci', description: 'Dedicated Qdrant collection for CI tests.')
-        string(name: 'TEST_OLLAMA_BASE_URL', defaultValue: '', description: 'Ollama endpoint with the configured models available.')
+        string(name: 'TEST_OLLAMA_BASE_URL', defaultValue: 'http://127.0.0.1:11434', description: 'Ollama endpoint with the configured models available; defaults to the Jenkins host Ollama service.')
         string(name: 'TEST_QDRANT_API_KEY_CREDENTIAL_ID', defaultValue: '', description: 'Optional Jenkins Secret Text credential ID for the CI Qdrant API key.')
 
         string(name: 'DEPLOY_HOST', defaultValue: '', description: 'EC2 public DNS name or IP.')
@@ -142,9 +142,8 @@ pipeline {
                           params.TEST_MONGODB_DATABASE.toLowerCase().endsWith('_test'))) {
                         error('TEST_MONGODB_DATABASE must be a dedicated database ending in _CI or _test.')
                     }
-                    if (!params.TEST_QDRANT_URL?.trim() || !params.TEST_OLLAMA_BASE_URL?.trim()) {
-                        error('Configure TEST_QDRANT_URL and TEST_OLLAMA_BASE_URL for the backend integration tests.')
-                    }
+                    def testQdrantUrl = params.TEST_QDRANT_URL?.trim() ?: 'http://127.0.0.1:6333'
+                    def testOllamaBaseUrl = params.TEST_OLLAMA_BASE_URL?.trim() ?: 'http://127.0.0.1:11434'
                     if (!params.TEST_QDRANT_COLLECTION.toLowerCase().endsWith('_ci') &&
                         !params.TEST_QDRANT_COLLECTION.toLowerCase().endsWith('_test')) {
                         error('TEST_QDRANT_COLLECTION must be an isolated collection ending in _CI or _test.')
@@ -163,9 +162,9 @@ pipeline {
                     withCredentials(testBindings) {
                         withEnv([
                             "TEST_MONGODB_DATABASE=${params.TEST_MONGODB_DATABASE}",
-                            "TEST_QDRANT_URL=${params.TEST_QDRANT_URL}",
+                            "TEST_QDRANT_URL=${testQdrantUrl}",
                             "TEST_QDRANT_COLLECTION=${params.TEST_QDRANT_COLLECTION}",
-                            "TEST_OLLAMA_BASE_URL=${params.TEST_OLLAMA_BASE_URL}"
+                            "TEST_OLLAMA_BASE_URL=${testOllamaBaseUrl}"
                         ]) {
                             sh '''
                                 set +e
