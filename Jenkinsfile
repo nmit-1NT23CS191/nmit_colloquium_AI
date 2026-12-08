@@ -42,6 +42,8 @@ pipeline {
 
     environment {
         SONARQUBE_SERVER = 'SonarQube'
+        PIP_NO_CACHE_DIR = '1'
+        TMPDIR = '/var/tmp'
     }
 
     stages {

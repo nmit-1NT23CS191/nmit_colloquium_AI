@@ -1,3 +1,7 @@
+# Prefer CPU wheels and pin the CPU build to avoid pulling CUDA/NVIDIA packages.
+--extra-index-url https://download.pytorch.org/whl/cpu
+torch==2.15.0+cpu
+
 # Core Framework & Server
 fastapi>=0.110.0
 uvicorn[standard]>=0.28.0
