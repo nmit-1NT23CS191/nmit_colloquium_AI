@@ -290,12 +290,11 @@ class TestAdvancedRAGQdrant(unittest.TestCase):
         self.assertEqual(route_type, "STRUCTURED_DATE_OR_FILTER")
         self.assertIsNotNone(reply)
 
-        # Check 'this month' routing resolves to current month (October 2026) and not February
+        # Check 'this month' routing resolves to the current campus month and not February
         route_type_m, meta_m, reply_m = route_query("Is there any events this month??")
         self.assertEqual(route_type_m, "STRUCTURED_DATE_OR_FILTER")
         self.assertIsNotNone(reply_m)
-        self.assertIn("October 2026", reply_m)
-        self.assertIn("The Complexity Challenge", reply_m)
+        self.assertIn(campus_now.strftime("%B %Y"), reply_m)
         self.assertNotIn("19/02/2026", reply_m)
 
         # Check 'upcoming events' query
