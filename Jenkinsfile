@@ -196,8 +196,11 @@ pipeline {
                 script {
                     def scannerHome = tool 'SonarScanner'
                     withSonarQubeEnv(env.SONARQUBE_SERVER) {
-                        withEnv(["PATH+SONAR=${scannerHome}/bin"]) {
-                            sh 'sonar-scanner -Dsonar.projectKey="$SONAR_PROJECT_KEY"'
+                        withEnv([
+                            "PATH+SONAR=${scannerHome}/bin",
+                            'SONAR_SCANNER_JAVA_OPTS=-Xmx512m'
+                        ]) {
+                            sh 'sonar-scanner -Dsonar.projectKey="$SONAR_PROJECT_KEY" -Dsonar.scanner.socketTimeout=300'
                         }
                     }
                     timeout(time: 5, unit: 'MINUTES') {
