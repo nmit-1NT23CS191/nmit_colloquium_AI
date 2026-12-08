@@ -96,12 +96,14 @@ pipeline {
                     echo "Upgrading pip..."
                     .venv-ci/bin/python -m pip install --no-cache-dir --upgrade pip
                     echo "Downloading SymPy wheel with curl..."
-                    sympy_wheel="$(mktemp /var/tmp/sympy-1.14.0.XXXXXX.whl)"
-                    trap 'rm -f "$sympy_wheel"' EXIT
+                    sympy_dir="$(mktemp -d /var/tmp/sympy-1.14.0.XXXXXX)"
+                    sympy_wheel="$sympy_dir/sympy-1.14.0-py3-none-any.whl"
+                    trap 'rm -f "$sympy_wheel"; rmdir "$sympy_dir" 2>/dev/null || true' EXIT
                     curl -fL --retry 5 -o "$sympy_wheel" https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
                     echo "Installing SymPy from the downloaded wheel..."
                     .venv-ci/bin/python -m pip install "$sympy_wheel"
                     rm -f "$sympy_wheel"
+                    rmdir "$sympy_dir"
                     trap - EXIT
                     echo "Installing backend dependencies..."
                     .venv-ci/bin/python -m pip install -r backend/requirements.txt bcrypt
