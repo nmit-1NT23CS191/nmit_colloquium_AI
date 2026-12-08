@@ -45,7 +45,7 @@ pipeline {
         PIP_NO_CACHE_DIR = '1'
         PIP_RETRIES = '10'
         PIP_TIMEOUT = '120'
-        PIP_RESUME_RETRIES = '15'
+        PIP_RESUME_RETRIES = '0'
         TMPDIR = '/var/tmp'
     }
 
@@ -84,13 +84,17 @@ pipeline {
             steps {
                 sh '''
                     set -eu
+                    env | grep -E '^(PIP_RETRIES|PIP_TIMEOUT|PIP_RESUME_RETRIES|PIP_NO_CACHE_DIR|TMPDIR)=' | sort
+                    df -h / /var/tmp
                     python3 -c 'import sys; assert sys.version_info >= (3, 10), sys.version'
                     node --version
                     python3 -m venv .venv-ci
                     .venv-ci/bin/python -m pip install --upgrade pip
                     .venv-ci/bin/python -m pip install -r backend/requirements.txt bcrypt
+                    df -h / /var/tmp
                     npm --prefix frontend/admin ci
                     npm --prefix frontend/users ci
+                    df -h / /var/tmp
                 '''
             }
         }
