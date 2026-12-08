@@ -17,7 +17,7 @@ export default function Analytics() {
   const parseEventDate = (raw) => {
     if (!raw) return null;
     const s = raw.trim();
-    const dmy = s.match(/^(\d{1,2})[\-\/](\d{1,2})[\-\/](\d{4})$/);
+    const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
     if (dmy) return new Date(`${dmy[3]}-${dmy[2].padStart(2,'0')}-${dmy[1].padStart(2,'0')}`);
     const iso = s.match(/^\d{4}-\d{2}-\d{2}$/);
     if (iso) return new Date(s);

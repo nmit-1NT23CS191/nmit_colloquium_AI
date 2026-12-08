@@ -9,7 +9,7 @@ const QUICK_PROMPTS = [
 ];
 const renderInline = (line) => {
   const parts = [];
-  const regex = /\[(.+?)\]\((https?:\/\/[^\)]+)\)|\*\*(.+?)\*\*|\*(.+?)\*|`([^`]+)`/g;
+  const regex = /\[(.+?)\]\((https?:\/\/[^)]+)\)|\*\*(.+?)\*\*|\*(.+?)\*|`([^`]+)`/g;
   let last = 0;
   let match;
   while ((match = regex.exec(line)) !== null) {

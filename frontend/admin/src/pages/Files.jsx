@@ -30,7 +30,7 @@ export default function Files({ auth }) {
         headers: getAuthHeaders(auth)
       });
       setFiles(prev => prev.filter(f => f.name !== name));
-    } catch (e) {
+    } catch {
       alert("Error deleting file");
     }
   };
