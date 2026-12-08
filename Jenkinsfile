@@ -43,9 +43,9 @@ pipeline {
     environment {
         SONARQUBE_SERVER = 'SonarQube'
         PIP_NO_CACHE_DIR = '1'
-        PIP_RETRIES = '20'
-        PIP_TIMEOUT = '180'
-        PIP_RESUME_RETRIES = '20'
+        PIP_RETRIES = '10'
+        PIP_TIMEOUT = '120'
+        PIP_RESUME_RETRIES = '0'
         TMPDIR = '/var/tmp'
     }
 
@@ -94,9 +94,17 @@ pipeline {
                     echo "Creating Python virtual environment..."
                     python3 -m venv .venv-ci
                     echo "Upgrading pip..."
-                    .venv-ci/bin/python -m pip install --retries 20 --timeout 180 --no-cache-dir --upgrade pip
+                    .venv-ci/bin/python -m pip install --no-cache-dir --upgrade pip
+                    echo "Downloading SymPy wheel with curl..."
+                    sympy_wheel="$(mktemp /var/tmp/sympy-1.14.0.XXXXXX.whl)"
+                    trap 'rm -f "$sympy_wheel"' EXIT
+                    curl -fL --retry 5 -o "$sympy_wheel" https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl
+                    echo "Installing SymPy from the downloaded wheel..."
+                    .venv-ci/bin/python -m pip install "$sympy_wheel"
+                    rm -f "$sympy_wheel"
+                    trap - EXIT
                     echo "Installing backend dependencies..."
-                    .venv-ci/bin/python -m pip install --retries 20 --timeout 180 --resume-retries 20 --no-cache-dir -r backend/requirements.txt bcrypt
+                    .venv-ci/bin/python -m pip install -r backend/requirements.txt bcrypt
                     echo "Installing Admin frontend dependencies..."
                     npm --prefix frontend/admin ci
                     echo "Installing Users frontend dependencies..."
