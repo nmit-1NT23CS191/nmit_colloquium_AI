@@ -120,6 +120,13 @@ pipeline {
         stage('Build and Test') {
             steps {
                 sh '''
+                    set -eu
+                    sonarqube_state="$(docker inspect -f '{{.State.Running}}' sonarqube)"
+                    if [ "$sonarqube_state" = "true" ]; then
+                        docker stop sonarqube >/dev/null
+                    fi
+                '''
+                sh '''
                     set +e
                     mkdir -p reports
                     npm --prefix frontend/admin run lint
@@ -167,17 +174,65 @@ pipeline {
                             "TEST_OLLAMA_BASE_URL=${testOllamaBaseUrl}"
                         ]) {
                             sh '''
-                                set +e
+                                set -eu
                                 set +x
+                                qdrant_started=0
+                                ollama_started=0
+                                cleanup_test_services() {
+                                    cleanup_status=0
+                                    if [ "$ollama_started" -eq 1 ] && ! sudo -n systemctl stop ollama; then
+                                        echo "Failed to stop Ollama after backend tests." >&2
+                                        cleanup_status=1
+                                    fi
+                                    if [ "$qdrant_started" -eq 1 ] && ! docker stop ci-qdrant >/dev/null; then
+                                        echo "Failed to stop ci-qdrant after backend tests." >&2
+                                        cleanup_status=1
+                                    fi
+                                    return "$cleanup_status"
+                                }
+                                trap cleanup_test_services EXIT
+
                                 export MONGODB_URI="$TEST_MONGODB_URI"
                                 export MONGODB_DATABASE="$TEST_MONGODB_DATABASE"
                                 export QDRANT_URL="$TEST_QDRANT_URL"
                                 export QDRANT_COLLECTION="$TEST_QDRANT_COLLECTION"
                                 export QDRANT_API_KEY="${TEST_QDRANT_API_KEY:-}"
                                 export OLLAMA_BASE_URL="$TEST_OLLAMA_BASE_URL"
+
+                                docker start ci-qdrant >/dev/null
+                                qdrant_started=1
+                                ollama_started=1
+                                sudo -n systemctl start ollama
+
+                                wait_for_http() {
+                                    service_name="$1"
+                                    service_url="$2"
+                                    auth_header="$3"
+                                    attempt=0
+                                    while [ "$attempt" -lt 30 ]; do
+                                        if [ -n "$auth_header" ]; then
+                                            if curl -fsS -H "$auth_header" "$service_url" >/dev/null 2>&1; then return 0; fi
+                                        elif curl -fsS "$service_url" >/dev/null 2>&1; then
+                                            return 0
+                                        fi
+                                        attempt=$((attempt + 1))
+                                        sleep 2
+                                    done
+                                    echo "Timed out waiting for $service_name at its configured endpoint." >&2
+                                    return 1
+                                }
+                                qdrant_auth_header=''
+                                if [ -n "${TEST_QDRANT_API_KEY:-}" ]; then
+                                    qdrant_auth_header="api-key: $TEST_QDRANT_API_KEY"
+                                fi
+                                wait_for_http 'Qdrant' "$TEST_QDRANT_URL" "$qdrant_auth_header"
+                                wait_for_http 'Ollama' "${TEST_OLLAMA_BASE_URL%/}/api/tags" ''
+
+                                set +e
                                 .venv-ci/bin/python -m pytest -c backend/pytest.ini backend/tests --junitxml=reports/backend-junit.xml
                                 result=$?
                                 echo "$result" > reports/backend-status
+                                set -e
                             '''
                         }
                     }
@@ -194,11 +249,31 @@ pipeline {
         stage('SonarQube Analysis') {
             steps {
                 script {
+                    sh '''
+                        set -eu
+                        docker start sonarqube >/dev/null
+                        attempt=0
+                        ready=0
+                        while [ "$attempt" -lt 120 ]; do
+                            if curl -fsS http://127.0.0.1:9000/api/system/status 2>/dev/null |
+                                grep -Eq '"status"[[:space:]]*:[[:space:]]*"UP"'; then
+                                ready=1
+                                break
+                            fi
+                            attempt=$((attempt + 1))
+                            sleep 5
+                        done
+                        if [ "$ready" -ne 1 ]; then
+                            echo "SonarQube did not report UP within 10 minutes." >&2
+                            docker logs --tail 100 sonarqube || true
+                            exit 1
+                        fi
+                    '''
                     def scannerHome = tool 'SonarScanner'
                     withSonarQubeEnv(env.SONARQUBE_SERVER) {
                         withEnv([
                             "PATH+SONAR=${scannerHome}/bin",
-                            'SONAR_SCANNER_JAVA_OPTS=-Xmx512m'
+                            'SONAR_SCANNER_JAVA_OPTS=-Xmx384m'
                         ]) {
                             sh 'sonar-scanner -Dsonar.projectKey="$SONAR_PROJECT_KEY" -Dsonar.scanner.socketTimeout=300'
                         }
@@ -206,6 +281,17 @@ pipeline {
                     timeout(time: 15, unit: 'MINUTES') {
                         waitForQualityGate abortPipeline: true
                     }
+                }
+            }
+            post {
+                always {
+                    sh '''
+                        set -eu
+                        sonarqube_state="$(docker inspect -f '{{.State.Running}}' sonarqube)"
+                        if [ "$sonarqube_state" = "true" ]; then
+                            docker stop sonarqube >/dev/null
+                        fi
+                    '''
                 }
             }
         }
@@ -222,6 +308,10 @@ pipeline {
                     env.TRIVY_SEVERITY = params.TRIVY_SEVERITY.toUpperCase()
                     sh '''
                         set -eu
+                        sonarqube_state="$(docker inspect -f '{{.State.Running}}' sonarqube)"
+                        if [ "$sonarqube_state" = "true" ]; then
+                            docker stop sonarqube >/dev/null
+                        fi
                         mkdir -p reports
                         trivy fs --scanners vuln,misconfig,secret --skip-dirs .git --skip-dirs .venv-ci --skip-dirs node_modules --skip-dirs backend/qdrant_storage --skip-dirs backend/uploads --skip-dirs frontend/admin/dist --skip-dirs frontend/users/dist --severity "$TRIVY_SEVERITY" --exit-code 0 --format json --output reports/trivy-fs.json .
                         trivy fs --scanners vuln,misconfig,secret --skip-dirs .git --skip-dirs .venv-ci --skip-dirs node_modules --skip-dirs backend/qdrant_storage --skip-dirs backend/uploads --skip-dirs frontend/admin/dist --skip-dirs frontend/users/dist --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format table --output reports/trivy-fs.txt .
@@ -235,6 +325,10 @@ pipeline {
                 // Frontend API URLs are rewritten only in bundled assets; repository source remains unchanged.
                 sh '''
                     set -eu
+                    sonarqube_state="$(docker inspect -f '{{.State.Running}}' sonarqube)"
+                    if [ "$sonarqube_state" = "true" ]; then
+                        docker stop sonarqube >/dev/null
+                    fi
                     mkdir -p reports
                     docker build -f backend/Dockerfile -t "$BACKEND_IMAGE:$IMAGE_TAG" backend
                     docker build -f frontend/admin/Dockerfile --build-arg BACKEND_PUBLIC_URL="$BACKEND_PUBLIC_URL" -t "$ADMIN_IMAGE:$IMAGE_TAG" frontend/admin
