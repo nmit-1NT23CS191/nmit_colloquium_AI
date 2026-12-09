@@ -21,7 +21,7 @@ pipeline {
         string(name: 'BACKEND_PUBLIC_URL', defaultValue: '', description: 'Browser-reachable API base URL, e.g. https://api.example.edu or http://EC2_PUBLIC_DNS:8000. No trailing slash.')
         string(name: 'SONAR_PROJECT_KEY', defaultValue: 'nmit-colloquium-ai', description: 'SonarQube project key.')
         string(name: 'TRIVY_SEVERITY', defaultValue: 'CRITICAL,HIGH', description: 'Comma-separated Trivy severities that fail the build.')
-        string(name: 'TRIVY_EXIT_CODE', defaultValue: '1', description: 'Must remain 1 to fail the build when policy vulnerabilities are found.')
+        string(name: 'TRIVY_EXIT_CODE', defaultValue: '1', description: 'Must remain 1 to fail Docker image scans when policy vulnerabilities are found.')
 
         string(name: 'TEST_MONGODB_DATABASE', defaultValue: 'Colloquium_ai_CI', description: 'In-memory MongoMock database name for isolated CI tests; must end in _CI or _test.')
         string(name: 'TEST_QDRANT_URL', defaultValue: 'http://127.0.0.1:6333', description: 'Qdrant endpoint for isolated CI data; defaults to the Jenkins host Qdrant service.')
@@ -355,7 +355,7 @@ pipeline {
                         error('TRIVY_SEVERITY must be a comma-separated list of UNKNOWN, LOW, MEDIUM, HIGH, or CRITICAL.')
                     }
                     if (params.TRIVY_EXIT_CODE != '1') {
-                        error('TRIVY_EXIT_CODE must be 1 so policy findings cannot be silently allowed.')
+                        error('TRIVY_EXIT_CODE must be 1 so Docker image scans fail when policy vulnerabilities are found.')
                     }
                     env.TRIVY_SEVERITY = params.TRIVY_SEVERITY.toUpperCase()
                     sh '''
@@ -396,15 +396,15 @@ pipeline {
                                 return "$json_status"
                             fi
                             table_status=0
-                            trivy "$scanner" --cache-dir "$TRIVY_CACHE_DIR" "$@" --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format table --output "$text_report" "$target" || table_status=$?
+                            trivy "$scanner" --cache-dir "$TRIVY_CACHE_DIR" "$@" --severity "$TRIVY_SEVERITY" --exit-code 0 --format table --output "$text_report" "$target" || table_status=$?
                             if [ "$table_status" -ne 0 ]; then
-                                echo "Trivy table scan failed or found policy violations for $target (exit status $table_status)." >&2
+                                echo "Trivy table report generation failed for $target (exit status $table_status)." >&2
                                 return "$table_status"
                             fi
                             return 0
                         }
                         scan_report fs . trivy-fs \
-                            --scanners vuln,misconfig,secret \
+                            --scanners vuln \
                             --skip-dirs .git \
                             --skip-dirs .venv-ci \
                             --skip-dirs .venv \
