@@ -89,19 +89,15 @@ pipeline {
                             error('Set BACKEND_PUBLIC_URL to a browser-reachable http(s) URL without a path or trailing slash.')
                         }
                         env.IMAGE_TAG = sh(script: 'git rev-parse --short=12 HEAD', returnStdout: true).trim()
-                        def sourceBranch = (env.BRANCH_NAME ?: env.GIT_BRANCH ?: '').trim()
-                        sourceBranch = sourceBranch
-                            .replaceFirst(/^refs\/heads\//, '')
-                            .replaceFirst(/^refs\/remotes\/origin\//, '')
-                            .replaceFirst(/^origin\//, '')
-                            .replaceFirst(/^\*\//, '')
+                        def sourceBranch = sh(
+                            script: 'git branch -r --contains HEAD | grep -v "origin/HEAD ->" | sed -n "s|^[[:space:]]*origin/||p" | head -n 1',
+                            returnStdout: true
+                        ).trim()
                         env.IS_MAIN_BRANCH = sourceBranch == 'main' ? 'true' : 'false'
                         env.DOCKERHUB_NAMESPACE = dockerNamespace
                         env.BACKEND_IMAGE = "${dockerNamespace}/nmit-colloquium-backend"
                         env.ADMIN_IMAGE = "${dockerNamespace}/nmit-colloquium-admin"
                         env.USERS_IMAGE = "${dockerNamespace}/nmit-colloquium-users"
-                        echo "BRANCH_NAME: ${env.BRANCH_NAME}"
-                        echo "GIT_BRANCH: ${env.GIT_BRANCH}"
                         echo "Detected branch: ${sourceBranch}"
                         echo "Main branch deployment allowed: ${env.IS_MAIN_BRANCH}"
                         echo "Checked out image tag: ${env.IMAGE_TAG}"
