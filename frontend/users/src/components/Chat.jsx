@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import Voice from './Voice';
+import chatbotAvatar from '../assets/chatbot-avatar.jpg';
 
 // ── Lightweight markdown renderer ────────────────────────────
 function renderInline(line) {
@@ -247,19 +248,18 @@ export default function Chat({ user, standalone = false, voiceEnabled = true }) 
             onClick={() => setDisplayMode((prev) => (prev === 'closed' ? 'compact' : 'closed'))}
             aria-label={isOpen ? 'Close NMIT AI Assistant' : 'Open NMIT AI Assistant'}
             title="NMIT AI Assistant"
-            className="relative w-14 h-14 rounded-full bg-gradient-to-br from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white shadow-xl shadow-violet-600/35 flex items-center justify-center hover:scale-105 active:scale-95 transition-all duration-200"
+            className="relative w-14 h-14 rounded-full overflow-hidden bg-gradient-to-br from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 text-white shadow-xl shadow-violet-600/35 ring-2 ring-violet-300/60 flex items-center justify-center hover:scale-105 active:scale-95 transition-all duration-200"
           >
             {isOpen ? (
               <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
                 <path d="M18 6 6 18M6 6l12 12" />
               </svg>
             ) : (
-              <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z" />
-                <circle cx="9" cy="10" r="1" fill="currentColor" />
-                <circle cx="12" cy="10" r="1" fill="currentColor" />
-                <circle cx="15" cy="10" r="1" fill="currentColor" />
-              </svg>
+              <img
+                src={chatbotAvatar}
+                alt="NMIT AI Assistant"
+                className="w-full h-full object-cover"
+              />
             )}
           </button>
         </div>
@@ -279,15 +279,12 @@ export default function Chat({ user, standalone = false, voiceEnabled = true }) 
           {/* ─ Purple Header ─ */}
           <header className="h-14 sm:h-16 bg-gradient-to-r from-violet-700 via-violet-600 to-indigo-600 text-white px-4 sm:px-5 flex items-center justify-between gap-2 shrink-0 shadow-sm">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 bg-white/15 backdrop-blur-xs rounded-xl flex items-center justify-center shrink-0 border border-white/20">
-                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round">
-                  <rect x="3" y="8" width="18" height="12" rx="4" />
-                  <path d="M12 8V4" />
-                  <circle cx="12" cy="3" r="1" fill="white" />
-                  <circle cx="9" cy="13.5" r="1" fill="white" />
-                  <circle cx="15" cy="13.5" r="1" fill="white" />
-                  <path d="M9 17h6" />
-                </svg>
+              <div className="w-9 h-9 bg-[#DCE4FF] rounded-xl overflow-hidden flex items-center justify-center shrink-0 border border-white/25">
+                <img
+                  src={chatbotAvatar}
+                  alt="NMIT Assistant"
+                  className="w-full h-full object-cover"
+                />
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-bold leading-none truncate">NMIT Assistant</p>
@@ -400,11 +397,15 @@ export default function Chat({ user, standalone = false, voiceEnabled = true }) 
               {messages.map((m, i) => (
                 <div key={i} className={`flex gap-2.5 animate-slide-up ${m.role === 'user' ? 'flex-row-reverse' : ''}`}>
                   {/* Avatar */}
-                  <div className={`w-7 h-7 sm:w-8 sm:h-8 rounded-full shrink-0 flex items-center justify-center text-[11px] font-bold mt-0.5 ${
-                    m.role === 'assistant' ? 'bg-violet-100 text-violet-700 border border-violet-200' : 'bg-slate-800 text-white'
-                  }`}>
-                    {m.role === 'assistant' ? 'AI' : (user?.full_name?.[0]?.toUpperCase() || 'U')}
-                  </div>
+                  {m.role === 'assistant' ? (
+                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full shrink-0 overflow-hidden bg-[#DCE4FF] border border-violet-200 mt-0.5">
+                      <img src={chatbotAvatar} alt="AI" className="w-full h-full object-cover" />
+                    </div>
+                  ) : (
+                    <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-full shrink-0 flex items-center justify-center text-[11px] font-bold mt-0.5 bg-slate-800 text-white">
+                      {user?.full_name?.[0]?.toUpperCase() || 'U'}
+                    </div>
+                  )}
 
                   {/* Bubble + timestamp + TTS button */}
                   <div className={`flex flex-col gap-1 ${isFullscreen ? 'max-w-[78%]' : 'max-w-[82%]'} ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
@@ -444,8 +445,8 @@ export default function Chat({ user, standalone = false, voiceEnabled = true }) 
               {/* Typing indicator */}
               {loading && (
                 <div className="flex gap-2.5 animate-fade-in">
-                  <div className="w-7 h-7 sm:w-8 sm:h-8 bg-violet-100 text-violet-700 border border-violet-200 rounded-full flex items-center justify-center text-[11px] font-bold shrink-0">
-                    AI
+                  <div className="w-7 h-7 sm:w-8 sm:h-8 bg-[#DCE4FF] border border-violet-200 rounded-full overflow-hidden shrink-0">
+                    <img src={chatbotAvatar} alt="AI" className="w-full h-full object-cover" />
                   </div>
                   <div className="chat-bubble-ai flex items-center gap-1 py-3.5">
                     <span className="w-1.5 h-1.5 bg-violet-400 rounded-full dot-bounce" />

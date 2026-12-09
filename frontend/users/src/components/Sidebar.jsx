@@ -1,5 +1,6 @@
 import React from 'react';
 import campusBanner from '../assets/campus-banner.jpg';
+import sparqLogo from '../assets/sparq-logo.jpg';
 
 const NAV_ITEMS = [
   {
@@ -76,11 +77,12 @@ export default function Sidebar({
               onClick={() => { onNavigate('home'); onClose(); }}
               className="flex items-center gap-3 text-left group"
             >
-              <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-violet-400 to-indigo-500 flex items-center justify-center shadow-lg shadow-violet-900/40 shrink-0">
-                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                  <path d="M22 10v6M2 10l10-5 10 5-10 5z" />
-                  <path d="M6 12v5c3 3 9 3 12 0v-5" />
-                </svg>
+              <div className="w-11 h-11 rounded-full overflow-hidden bg-white shadow-lg ring-2 ring-amber-300/40 shrink-0 group-hover:scale-105 transition-transform">
+                <img
+                  src={sparqLogo}
+                  alt="NMIT SparQ AI Logo"
+                  className="w-full h-full object-cover scale-[1.14]"
+                />
               </div>
               <div>
                 <p className="text-sm font-extrabold leading-tight tracking-tight text-white">NMIT</p>

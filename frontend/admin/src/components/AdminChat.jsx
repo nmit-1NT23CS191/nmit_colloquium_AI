@@ -1,7 +1,6 @@
 import React, { useState, useRef, useEffect, useCallback } from 'react';
 import {
   Sparkles,
-  MessageSquare,
   Minus,
   Maximize2,
   Minimize2,
@@ -14,6 +13,7 @@ import {
   ExternalLink,
 } from 'lucide-react';
 import { getAuthHeaders } from '../utils/authHeaders';
+import chatbotAvatar from '../assets/chatbot-avatar.jpg';
 
 const QUICK_PROMPTS = [
   'How many upcoming events are available?',
@@ -391,11 +391,15 @@ export default function AdminChat({ auth }) {
             <Sparkles className="w-4 h-4 text-purple-100 shrink-0 group-hover:rotate-12 transition-transform" />
             <span className="hidden sm:inline whitespace-nowrap">Ask AI Assistant</span>
             <span className="sm:hidden whitespace-nowrap text-xs">Ask AI</span>
-            <span className="w-7 h-7 rounded-full bg-white/20 flex items-center justify-center shrink-0">
+            <span className="w-8 h-8 rounded-full overflow-hidden bg-white/20 ring-2 ring-white/35 flex items-center justify-center shrink-0">
               {isOpen ? (
                 <X className="w-4 h-4" />
               ) : (
-                <MessageSquare className="w-4 h-4" />
+                <img
+                  src={chatbotAvatar}
+                  alt="NMIT AI Assistant"
+                  className="w-full h-full object-cover"
+                />
               )}
             </span>
           </button>
@@ -416,8 +420,12 @@ export default function AdminChat({ auth }) {
           {/* Header */}
           <header className="px-4 sm:px-5 py-3.5 bg-gradient-to-r from-[#321078] via-[#5B24C9] to-[#7138E8] text-white flex items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-xl bg-white/15 border border-white/20 flex items-center justify-center shrink-0">
-                <Sparkles className="w-5 h-5 text-white" />
+              <div className="w-9 h-9 rounded-xl overflow-hidden bg-[#DCE4FF] border border-white/25 flex items-center justify-center shrink-0">
+                <img
+                  src={chatbotAvatar}
+                  alt="NMIT AI Assistant"
+                  className="w-full h-full object-cover"
+                />
               </div>
               <div className="min-w-0">
                 <p className="text-sm font-bold leading-none truncate">NMIT AI Assistant</p>
@@ -503,15 +511,15 @@ export default function AdminChat({ auth }) {
                     m.role === 'user' ? 'flex-row-reverse' : ''
                   }`}
                 >
-                  <div
-                    className={`w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-[10px] font-bold mt-0.5 ${
-                      m.role === 'ai'
-                        ? 'bg-purple-100 text-[#7138E8] border border-purple-200 dark:bg-purple-900/40 dark:text-purple-300 dark:border-purple-800'
-                        : 'bg-[#321078] text-white'
-                    }`}
-                  >
-                    {m.role === 'ai' ? 'AI' : 'AD'}
-                  </div>
+                  {m.role === 'ai' ? (
+                    <div className="w-7 h-7 rounded-full shrink-0 overflow-hidden bg-[#DCE4FF] border border-purple-200 dark:border-purple-800 mt-0.5">
+                      <img src={chatbotAvatar} alt="AI" className="w-full h-full object-cover" />
+                    </div>
+                  ) : (
+                    <div className="w-7 h-7 rounded-full shrink-0 flex items-center justify-center text-[10px] font-bold mt-0.5 bg-[#321078] text-white">
+                      AD
+                    </div>
+                  )}
 
                   <div
                     className={`flex flex-col gap-1 ${
@@ -559,8 +567,8 @@ export default function AdminChat({ auth }) {
               {/* Typing / Loading Indicator */}
               {loading && (
                 <div className="flex gap-2.5 animate-fade-in">
-                  <div className="w-7 h-7 rounded-full bg-purple-100 text-[#7138E8] border border-purple-200 dark:bg-purple-900/40 dark:text-purple-300 dark:border-purple-800 flex items-center justify-center text-[10px] font-bold shrink-0">
-                    AI
+                  <div className="w-7 h-7 rounded-full overflow-hidden bg-[#DCE4FF] border border-purple-200 dark:border-purple-800 shrink-0">
+                    <img src={chatbotAvatar} alt="AI" className="w-full h-full object-cover" />
                   </div>
                   <div className="bg-card border border-main px-4 py-3 rounded-2xl rounded-tl-sm flex items-center gap-1.5 shadow-sm">
                     <span className="w-1.5 h-1.5 bg-[#7138E8] rounded-full dot-bounce" />

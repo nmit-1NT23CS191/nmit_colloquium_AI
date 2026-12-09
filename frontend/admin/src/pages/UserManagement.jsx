@@ -53,7 +53,7 @@ export default function UserManagement({ auth }) {
 
   // Quick Password Generator
   const generateRandomPassword = () => {
-    const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ23456789!@#$%';
+    const chars = 'abcdefghjkmnpqrstuvwxyzABCDEFGHJKMNPQRSTUVWXYZ123456789!@#$%';
     let pwd = '';
     for (let i = 0; i < 10; i++) {
       pwd += chars.charAt(Math.floor(Math.random() * chars.length));

@@ -9,10 +9,10 @@ import {
   History,
   Users,
   LogOut,
-  GraduationCap,
   X,
 } from 'lucide-react';
 import campusBanner from '../assets/campus-banner.jpg';
+import sparqLogo from '../assets/sparq-logo.jpg';
 
 const NAV = [
   { id: 'dashboard', labelKey: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
@@ -59,8 +59,12 @@ export default function Sidebar({ setPage, currentPage, onLogout, isOpen, onClos
             onClick={() => handleNavClick('dashboard')}
             className="flex items-center gap-3 text-left group"
           >
-            <div className="w-10 h-10 rounded-2xl bg-gradient-to-br from-[#7138E8] to-[#9E77FF] flex items-center justify-center shadow-lg shadow-[#7138E8]/40 shrink-0 group-hover:scale-105 transition-transform">
-              <GraduationCap className="w-5 h-5 text-white" />
+            <div className="w-11 h-11 rounded-full overflow-hidden bg-white shadow-lg ring-2 ring-amber-300/40 shrink-0 group-hover:scale-105 transition-transform">
+              <img
+                src={sparqLogo}
+                alt="NMIT SparQ AI Logo"
+                className="w-full h-full object-cover scale-[1.14]"
+              />
             </div>
             <div>
               <p className="text-sm font-extrabold text-white leading-tight tracking-tight">
