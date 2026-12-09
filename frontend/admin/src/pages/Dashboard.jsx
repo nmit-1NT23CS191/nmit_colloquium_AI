@@ -1,246 +1,598 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState, useCallback } from 'react';
 import axios from 'axios';
-import { getAuthHeaders } from '../utils/authHeaders';
+import {
+  CalendarDays,
+  FileText,
+  Users,
+  Clock,
+  ArrowRight,
+  BarChart3,
+  Sparkles,
+  MapPin,
+  RefreshCw,
+  AlertCircle,
+} from 'lucide-react';
+import campusBanner from '../assets/campus-banner.jpg';
+import {
+  parseEventDate,
+  isUpcomingEvent,
+  isThisWeekEvent,
+} from '../utils/dateUtils';
+import Skeleton from '../components/Skeleton';
 
-const KPI = ({ label, value, sub, icon, color }) => (
-  <div className="card p-6 flex items-start gap-4 transition-all duration-300 hover:border-indigo-500/30">
-    <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${color} shadow-sm`}>
-      {icon}
-    </div>
-    <div className="min-w-0">
-      <p className="text-xs text-muted font-bold uppercase tracking-wider">{label}</p>
-      <p className="text-3xl font-black text-text-main mt-1 tracking-tight leading-none">{value}</p>
-      {sub && <p className="text-[11px] text-muted/70 mt-2 font-medium truncate">{sub}</p>}
-    </div>
-  </div>
-);
+const PERIOD_OPTIONS = [
+  { id: '6m', label: 'Last 6 Months' },
+  { id: '12m', label: 'Last 12 Months' },
+  { id: 'year', label: 'This Year' },
+];
 
-export default function Dashboard({ auth }) {
+function KpiCard({ label, value, sub, icon, iconBg, accentPath, loading }) {
+  const Icon = icon;
+  return (
+    <div className="card card-hover p-5 sm:p-6 flex flex-col justify-between gap-4 relative overflow-hidden">
+      <div className="flex items-start justify-between gap-3">
+        <div className={`w-12 h-12 rounded-2xl flex items-center justify-center shrink-0 ${iconBg}`}>
+          <Icon className="w-6 h-6" />
+        </div>
+        <svg
+          className="w-20 h-9 opacity-60 shrink-0"
+          viewBox="0 0 80 36"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d={accentPath}
+            stroke="currentColor"
+            strokeWidth="2.2"
+            strokeLinecap="round"
+            className="text-[#7138E8]"
+          />
+        </svg>
+      </div>
+      <div>
+        {loading ? (
+          <Skeleton className="h-8 w-16 mb-1.5" />
+        ) : (
+          <p className="text-3xl font-extrabold text-text-main tracking-tight leading-none">
+            {value}
+          </p>
+        )}
+        <p className="text-sm font-semibold text-text-main mt-1.5">{label}</p>
+        <p className="text-xs text-muted mt-0.5 truncate">{sub}</p>
+      </div>
+    </div>
+  );
+}
+
+function EventAnalyticsChart({ series, loading }) {
+  const [hoveredIdx, setHoveredIdx] = useState(null);
+
+  if (loading) {
+    return (
+      <div className="h-56 flex items-center justify-center">
+        <div className="w-full space-y-3">
+          <Skeleton className="h-40 w-full" type="rect" />
+          <div className="flex justify-between gap-4">
+            {[...Array(6)].map((_, i) => (
+              <Skeleton key={i} className="h-3 flex-1" />
+            ))}
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const maxVal = Math.max(...series.map((s) => Math.max(s.total, s.upcoming)), 4);
+  const yMax = Math.ceil(maxVal / 2) * 2;
+  const width = 580;
+  const height = 210;
+  const pad = { top: 18, right: 18, bottom: 28, left: 32 };
+  const plotW = width - pad.left - pad.right;
+  const plotH = height - pad.top - pad.bottom;
+
+  const getCoords = (key) =>
+    series.map((pt, i) => {
+      const x =
+        series.length <= 1
+          ? pad.left + plotW / 2
+          : pad.left + (i / (series.length - 1)) * plotW;
+      const y = pad.top + plotH - (pt[key] / (yMax || 1)) * plotH;
+      return { x, y, ...pt };
+    });
+
+  const buildSmoothPath = (pts) => {
+    if (pts.length === 0) return '';
+    if (pts.length === 1) return `M ${pts[0].x} ${pts[0].y}`;
+    let d = `M ${pts[0].x} ${pts[0].y}`;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const p0 = pts[i];
+      const p1 = pts[i + 1];
+      const cx = (p0.x + p1.x) / 2;
+      d += ` C ${cx} ${p0.y}, ${cx} ${p1.y}, ${p1.x} ${p1.y}`;
+    }
+    return d;
+  };
+
+  const totalPts = getCoords('total');
+  const upcomingPts = getCoords('upcoming');
+  const totalPath = buildSmoothPath(totalPts);
+  const upcomingPath = buildSmoothPath(upcomingPts);
+
+  const areaPath =
+    totalPts.length > 0
+      ? `${totalPath} L ${totalPts[totalPts.length - 1].x} ${pad.top + plotH} L ${totalPts[0].x} ${pad.top + plotH} Z`
+      : '';
+
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map((r) => Math.round(yMax * r));
+
+  return (
+    <div className="relative w-full">
+      <svg
+        viewBox={`0 0 ${width} ${height}`}
+        className="w-full h-56 overflow-visible select-none"
+        role="img"
+        aria-label="Event analytics chart showing total and upcoming events over time"
+      >
+        <defs>
+          <linearGradient id="totalAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#7138E8" stopOpacity="0.24" />
+            <stop offset="100%" stopColor="#7138E8" stopOpacity="0.01" />
+          </linearGradient>
+        </defs>
+
+        {/* Horizontal grid lines & Y labels */}
+        {yTicks.map((tick, idx) => {
+          const y = pad.top + plotH - (tick / (yMax || 1)) * plotH;
+          return (
+            <g key={idx}>
+              <line
+                x1={pad.left}
+                y1={y}
+                x2={width - pad.right}
+                y2={y}
+                stroke="currentColor"
+                strokeDasharray="3 4"
+                className="text-border-main opacity-80"
+              />
+              <text
+                x={pad.left - 8}
+                y={y + 4}
+                textAnchor="end"
+                className="text-[11px] fill-current text-muted font-medium"
+              >
+                {tick}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Area under total */}
+        {areaPath && <path d={areaPath} fill="url(#totalAreaGrad)" />}
+
+        {/* Upcoming line */}
+        {upcomingPath && (
+          <path
+            d={upcomingPath}
+            fill="none"
+            stroke="#A78BFA"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+          />
+        )}
+
+        {/* Total line */}
+        {totalPath && (
+          <path
+            d={totalPath}
+            fill="none"
+            stroke="#7138E8"
+            strokeWidth="3"
+            strokeLinecap="round"
+          />
+        )}
+
+        {/* Hover guide + data points */}
+        {totalPts.map((pt, i) => {
+          const uPt = upcomingPts[i];
+          const isHovered = hoveredIdx === i;
+          return (
+            <g key={pt.key}>
+              {isHovered && (
+                <line
+                  x1={pt.x}
+                  y1={pad.top}
+                  x2={pt.x}
+                  y2={pad.top + plotH}
+                  stroke="#7138E8"
+                  strokeOpacity="0.3"
+                  strokeWidth="1.5"
+                />
+              )}
+              <circle
+                cx={uPt.x}
+                cy={uPt.y}
+                r={isHovered ? 5 : 3.5}
+                fill="#FFFFFF"
+                stroke="#A78BFA"
+                strokeWidth="2.2"
+                className="transition-all duration-150"
+              />
+              <circle
+                cx={pt.x}
+                cy={pt.y}
+                r={isHovered ? 5.5 : 4}
+                fill="#FFFFFF"
+                stroke="#7138E8"
+                strokeWidth="2.5"
+                className="transition-all duration-150"
+              />
+              <text
+                x={pt.x}
+                y={height - 6}
+                textAnchor="middle"
+                className={`text-[11px] fill-current font-semibold ${
+                  isHovered ? 'text-[#7138E8]' : 'text-muted'
+                }`}
+              >
+                {pt.label}
+              </text>
+              {/* Invisible hit zone */}
+              <rect
+                x={pt.x - plotW / (series.length * 2 || 2)}
+                y={pad.top}
+                width={plotW / (series.length || 1)}
+                height={plotH + 22}
+                fill="transparent"
+                className="cursor-pointer"
+                onMouseEnter={() => setHoveredIdx(i)}
+                onMouseLeave={() => setHoveredIdx(null)}
+              />
+            </g>
+          );
+        })}
+      </svg>
+
+      {hoveredIdx !== null && series[hoveredIdx] && (
+        <div className="mt-2 inline-flex items-center gap-4 px-3.5 py-1.5 rounded-xl bg-main border border-main text-xs font-medium animate-fade-in">
+          <span className="font-bold text-text-main">{series[hoveredIdx].fullLabel}</span>
+          <span className="text-[#7138E8] font-semibold">
+            Total: {series[hoveredIdx].total}
+          </span>
+          <span className="text-violet-500 font-semibold">
+            Upcoming: {series[hoveredIdx].upcoming}
+          </span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+export default function Dashboard({ setPage }) {
   const [events, setEvents] = useState([]);
-  const [vectorStatus, setVectorStatus] = useState(null);
-  const [syncing, setSyncing] = useState(false);
+  const [documentsCount, setDocumentsCount] = useState(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState('');
+  const [period, setPeriod] = useState('6m');
 
-  useEffect(() => { 
-    fetchEvents(); 
-    fetchVectorStatus();
-  }, []);
-
-  const fetchEvents = async () => {
+  const fetchDashboardData = useCallback(async () => {
+    setLoading(true);
+    setError('');
     try {
-      const res = await axios.get('http://localhost:8000/events/');
-      setEvents(res.data || []);
-    } catch (e) {
-      console.error(e);
-      setEvents([]);
+      const [eventsRes, analyticsRes, docsRes] = await Promise.all([
+        axios.get('http://localhost:8000/events/'),
+        axios.get('http://localhost:8000/analytics/').catch(() => ({ data: null })),
+        axios.get('http://localhost:8000/documents/').catch(() => ({ data: [] })),
+      ]);
+
+      setEvents(Array.isArray(eventsRes.data) ? eventsRes.data : []);
+
+      const totalDocs =
+        analyticsRes?.data?.total_documents ??
+        (Array.isArray(docsRes.data) ? docsRes.data.length : 0);
+      setDocumentsCount(totalDocs);
+    } catch (err) {
+      console.error('Dashboard load error:', err);
+      setError('Could not load dashboard metrics from the backend.');
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
-  const fetchVectorStatus = async () => {
-    try {
-      const res = await axios.get('http://localhost:8000/admin/vector-status', {
-        headers: getAuthHeaders(auth)
+  useEffect(() => {
+    fetchDashboardData();
+  }, [fetchDashboardData]);
+
+  const upcomingEvents = useMemo(() => {
+    return events
+      .filter((e) => isUpcomingEvent(e.date))
+      .sort((a, b) => {
+        const da = parseEventDate(a.date) || new Date(0);
+        const db = parseEventDate(b.date) || new Date(0);
+        return da - db;
       });
-      setVectorStatus(res.data);
-    } catch (e) {
-      console.error("Vector status error:", e);
-    }
-  };
+  }, [events]);
 
-  const handleRebuildVectors = async () => {
-    setSyncing(true);
-    try {
-      await axios.post('http://localhost:8000/admin/rebuild-embeddings?force=true', {}, {
-        headers: getAuthHeaders(auth)
+  const distinctSpeakers = useMemo(() => {
+    return new Set(
+      events
+        .map((e) => String(e.speaker || '').trim())
+        .filter((s) => s && !s.toLowerCase().includes('not found'))
+    ).size;
+  }, [events]);
+
+  const chartSeries = useMemo(() => {
+    const now = new Date();
+    const months = [];
+
+    if (period === 'year') {
+      for (let m = 0; m < 12; m++) {
+        months.push(new Date(now.getFullYear(), m, 1));
+      }
+    } else {
+      const count = period === '12m' ? 12 : 6;
+      for (let i = count - 1; i >= 0; i--) {
+        months.push(new Date(now.getFullYear(), now.getMonth() - i, 1));
+      }
+    }
+
+    return months.map((mDate) => {
+      const m = mDate.getMonth();
+      const y = mDate.getFullYear();
+      const matching = events.filter((ev) => {
+        const d = parseEventDate(ev.date);
+        return d && d.getMonth() === m && d.getFullYear() === y;
       });
-      await fetchVectorStatus();
-      alert("Vector embeddings successfully rebuilt and synchronized!");
-    } catch (e) {
-      console.error("Vector rebuild error:", e);
-      alert("Failed to rebuild vector embeddings.");
-    } finally {
-      setSyncing(false);
-    }
-  };
-
-  const parseEventDate = (raw) => {
-    if (!raw) return null;
-    const s = raw.trim();
-    const dmy = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
-    if (dmy) return new Date(`${dmy[3]}-${dmy[2].padStart(2,'0')}-${dmy[1].padStart(2,'0')}`);
-    const iso = s.match(/^\d{4}-\d{2}-\d{2}$/);
-    if (iso) return new Date(s);
-    const parsed = new Date(s);
-    return isNaN(parsed) ? null : parsed;
-  };
-
-  const now = new Date();
-  now.setHours(0,0,0,0);
-
-  const thisMonth = events.filter(e => {
-    const d = parseEventDate(e.date);
-    return d && d.getMonth() === now.getMonth() && d.getFullYear() === now.getFullYear();
-  }).length;
-
-  const upcoming = events.filter(e => {
-    const d = parseEventDate(e.date);
-    return d && d >= now;
-  }).sort((a, b) => {
-    const da = parseEventDate(a.date) || new Date(0);
-    const db = parseEventDate(b.date) || new Date(0);
-    return da - db;
-  });
+      const upcomingInMonth = matching.filter((ev) => isUpcomingEvent(ev.date)).length;
+      return {
+        key: `${y}-${m}`,
+        label: mDate.toLocaleString('en-US', { month: 'short' }),
+        fullLabel: mDate.toLocaleString('en-US', { month: 'long', year: 'numeric' }),
+        total: matching.length,
+        upcoming: upcomingInMonth,
+      };
+    });
+  }, [events, period]);
 
   const kpis = [
     {
       label: 'Total Events',
-      value: loading ? '—' : events.length,
-      sub: 'Total colloquiums indexed',
-      color: 'bg-indigo-50 dark:bg-indigo-500/10 text-indigo-600 dark:text-indigo-400',
-      icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>,
+      value: events.length,
+      sub: 'Indexed across all departments',
+      icon: CalendarDays,
+      iconBg: 'bg-purple-100 text-[#7138E8] dark:bg-purple-900/40 dark:text-purple-300',
+      accentPath: 'M2 28 C 18 28, 22 14, 38 18 C 52 22, 60 8, 78 6',
     },
     {
-      label: 'Monthly Events',
-      value: loading ? '—' : thisMonth,
-      sub: new Date().toLocaleString('default', { month: 'long', year: 'numeric' }),
-      color: 'bg-violet-50 dark:bg-violet-500/10 text-violet-600 dark:text-violet-400',
-      icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>,
+      label: 'Total Documents',
+      value: documentsCount ?? 0,
+      sub: 'Uploaded notices & circulars',
+      icon: FileText,
+      iconBg: 'bg-indigo-100 text-indigo-600 dark:bg-indigo-900/40 dark:text-indigo-300',
+      accentPath: 'M2 24 C 20 26, 30 12, 46 16 C 60 20, 66 10, 78 8',
     },
     {
-      label: 'Upcoming',
-      value: loading ? '—' : upcoming.length,
-      sub: 'Actionable events scheduled',
-      color: 'bg-sky-50 dark:bg-sky-500/10 text-sky-600 dark:text-sky-400',
-      icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>,
+      label: 'Total Speakers',
+      value: distinctSpeakers,
+      sub: 'Distinct experts & guests',
+      icon: Users,
+      iconBg: 'bg-emerald-100 text-emerald-600 dark:bg-emerald-900/40 dark:text-emerald-300',
+      accentPath: 'M2 26 C 18 20, 28 24, 44 14 C 58 6, 68 12, 78 7',
     },
     {
-      label: 'Speakers',
-      value: loading ? '—' : new Set(events.map(e => e.speaker).filter(Boolean)).size,
-      sub: 'Distinct experts engaged',
-      color: 'bg-emerald-50 dark:bg-emerald-500/10 text-emerald-600 dark:text-emerald-400',
-      icon: <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>,
+      label: 'Upcoming Events',
+      value: upcomingEvents.length,
+      sub: 'Scheduled ahead',
+      icon: Clock,
+      iconBg: 'bg-violet-100 text-violet-600 dark:bg-violet-900/40 dark:text-violet-300',
+      accentPath: 'M2 30 C 16 24, 28 18, 44 20 C 58 22, 66 10, 78 5',
     },
   ];
 
   return (
-    <div className="space-y-10 animate-slide-up">
-      {/* Header */}
-      <div className="flex items-end justify-between">
-        <div>
-          <h1 className="text-3xl font-black text-text-main tracking-tight">Executive Dashboard</h1>
-          <p className="text-sm text-muted font-medium mt-1.5 opacity-80">Monitoring NMIT Colloquium operations and engagement.</p>
-        </div>
-        <div className="hidden md:block text-right">
-          <p className="text-[11px] font-bold text-muted uppercase tracking-widest">{new Date().toDateString()}</p>
-        </div>
-      </div>
-
-      {/* KPI Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5">
-        {kpis.map((k, i) => <KPI key={i} {...k} />)}
-      </div>
-
-      {/* RAG & Vector Search Status Card */}
-      {vectorStatus && (
-        <div className="card p-6 bg-gradient-to-r from-indigo-900/5 via-violet-900/5 to-purple-900/5 border border-indigo-500/20 rounded-2xl shadow-sm">
-          <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
-            <div>
-              <div className="flex items-center gap-2">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500 animate-pulse" />
-                <h3 className="text-base font-bold text-text-main">Qdrant Vector Database & Advanced Hybrid RAG</h3>
-                <span className="text-[10px] uppercase font-bold tracking-wider px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-600 dark:text-emerald-400">
-                  {vectorStatus.qdrant?.healthy ? 'Active' : 'Offline'}
-                </span>
-              </div>
-              <p className="text-xs text-muted font-medium mt-1">
-                Vector Store: <strong className="text-indigo-600 dark:text-indigo-400">{vectorStatus.qdrant?.collection || 'colloquium_chunks'}</strong> ({vectorStatus.embedding_dimension}-dim) · Qdrant Points: <strong>{vectorStatus.qdrant?.points_count || vectorStatus.indexed_events}</strong> · BM25 Chunks: <strong>{vectorStatus.bm25_indexed_chunks || 0}</strong> · Cache Size: <strong>{vectorStatus.cache_stats?.size || 0}</strong>
-              </p>
+    <div className="space-y-6 animate-slide-up">
+      {/* Welcome Banner */}
+      <section className="relative rounded-[18px] overflow-hidden bg-gradient-to-r from-[#321078] via-[#5422B8] to-[#7138E8] text-white shadow-xl shadow-[#321078]/15">
+        <div className="grid grid-cols-1 md:grid-cols-12 items-center">
+          <div className="md:col-span-7 p-6 sm:p-8 lg:px-10 lg:py-8 relative z-10">
+            <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-white/15 text-purple-100 border border-white/20 mb-3">
+              <Sparkles className="w-3.5 h-3.5" />
+              NMIT Colloquium Admin
+            </span>
+            <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
+              Welcome Back, Admin! 👋
+            </h1>
+            <p className="text-sm sm:text-base text-purple-100/90 mt-2 max-w-xl">
+              Manage NMIT Colloquium AI events, documents and campus knowledge.
+            </p>
+            <div className="mt-5 flex flex-wrap items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setPage('events')}
+                className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-[#321078] hover:bg-purple-50 font-bold text-sm shadow-lg shadow-black/15 active:scale-[0.98] transition-all"
+              >
+                <span>Go to Events</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => setPage('upload')}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/15 hover:bg-white/25 text-white border border-white/20 font-semibold text-sm transition-all"
+              >
+                Upload Document
+              </button>
             </div>
-            <button
-              onClick={handleRebuildVectors}
-              disabled={syncing}
-              className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-400 text-white text-xs font-bold rounded-xl transition-all shadow-md flex items-center gap-2 shrink-0"
-            >
-              {syncing ? (
-                <>
-                  <div className="w-3.5 h-3.5 border-2 border-white/30 border-t-white rounded-full animate-spin" />
-                  <span>Reindexing Qdrant...</span>
-                </>
-              ) : (
-                <>
-                  <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"/><path d="M16 16h5v5"/></svg>
-                  <span>Reindex Qdrant Vectors</span>
-                </>
-              )}
-            </button>
           </div>
+
+          <div className="md:col-span-5 h-40 sm:h-48 md:h-full relative overflow-hidden">
+            <img
+              src={campusBanner}
+              alt="NMIT Campus Academic Building"
+              className="w-full h-full object-cover object-center"
+            />
+            <div className="hidden md:block absolute inset-y-0 left-0 w-28 bg-gradient-to-r from-[#6731DC] via-[#6731DC]/70 to-transparent" />
+            <div className="md:hidden absolute inset-x-0 top-0 h-12 bg-gradient-to-b from-[#6731DC] to-transparent" />
+          </div>
+        </div>
+      </section>
+
+      {/* Error State */}
+      {error && (
+        <div className="card p-4 border-red-200 dark:border-red-900/50 bg-red-50/70 dark:bg-red-950/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-red-700 dark:text-red-300">
+            <AlertCircle className="w-5 h-5 shrink-0" />
+            <p className="text-sm font-medium">{error}</p>
+          </div>
+          <button
+            type="button"
+            onClick={fetchDashboardData}
+            className="btn-secondary text-xs py-2 px-3 shrink-0"
+          >
+            <RefreshCw className="w-3.5 h-3.5" />
+            Retry
+          </button>
         </div>
       )}
 
-      {/* Upcoming Events Container */}
-      <div className="card border-none shadow-xl shadow-indigo-600/5">
-        <div className="flex items-center justify-between px-8 py-5 border-b border-border-main/50 bg-main/30">
-          <div>
-            <h2 className="text-lg font-bold text-text-main">Scheduled Colloquiums</h2>
-            <p className="text-xs text-muted font-medium mt-0.5">Top upcoming sessions by priority</p>
+      {/* Statistics Cards */}
+      <section aria-label="Key Statistics" className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-5">
+        {kpis.map((kpi) => (
+          <KpiCard key={kpi.label} {...kpi} loading={loading} />
+        ))}
+      </section>
+
+      {/* Event Analytics + Scheduled Colloquiums */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Event Analytics Chart */}
+        <div className="lg:col-span-7 card p-6 flex flex-col justify-between">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-5">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-purple-100 dark:bg-purple-900/40 text-[#7138E8] dark:text-purple-300 flex items-center justify-center">
+                <BarChart3 className="w-5 h-5" />
+              </div>
+              <div>
+                <h2 className="text-base font-bold text-text-main">Event Analytics</h2>
+                <p className="text-xs text-muted">Total vs. upcoming colloquiums</p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-4">
+              <div className="hidden sm:flex items-center gap-3 text-xs text-muted font-medium">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-[#7138E8]" />
+                  Total Events
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-full bg-violet-400" />
+                  Upcoming
+                </span>
+              </div>
+
+              <select
+                aria-label="Select analytics time period"
+                value={period}
+                onChange={(e) => setPeriod(e.target.value)}
+                className="form-input !w-auto !py-1.5 !px-3 text-xs font-semibold cursor-pointer"
+              >
+                {PERIOD_OPTIONS.map((opt) => (
+                  <option key={opt.id} value={opt.id}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
-          <div className="flex items-center gap-2 px-3 py-1.5 bg-emerald-500/10 rounded-full border border-emerald-500/20">
-            <div className="w-2 h-2 bg-emerald-500 rounded-full animate-pulse" />
-            <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-bold uppercase tracking-tighter">Live Monitor</span>
-          </div>
+
+          <EventAnalyticsChart series={chartSeries} loading={loading} />
         </div>
 
-        {loading ? (
-          <div className="flex items-center justify-center py-24">
-            <div className="w-10 h-10 border-3 border-indigo-100 border-t-indigo-600 rounded-full animate-spin-slow" />
-          </div>
-        ) : upcoming.length === 0 ? (
-          <div className="flex flex-col items-center justify-center py-24 text-muted space-y-4">
-            <div className="w-16 h-16 bg-main rounded-2xl flex items-center justify-center border border-border-main">
-              <svg width="32" height="32" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round opacity-30">
-                <rect width="18" height="18" x="3" y="4" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/>
-              </svg>
-            </div>
-            <div className="text-center">
-              <p className="text-base font-bold text-text-main">No Sessions Found</p>
-              <p className="text-xs max-w-[200px] mx-auto mt-1 leading-relaxed">Upload a source document to extract and schedule new colloquium events.</p>
-            </div>
-          </div>
-        ) : (
-          <div className="divide-y divide-border-main/30">
-            {upcoming.slice(0, 6).map((e, i) => (
-              <div key={i} className="flex items-center justify-between px-8 py-5 hover:bg-main/50 transition-all group cursor-default">
-                <div className="flex items-center gap-5 min-w-0">
-                  <div className="w-12 h-12 bg-main border border-border-main rounded-2xl flex items-center justify-center shrink-0 group-hover:scale-105 transition-transform">
-                    <svg width="20" height="20" className="text-indigo-600 dark:text-indigo-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                      <path d="M21 15V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8"/><path d="m21 21-4.3-4.3"/><circle cx="11" cy="11" r="8"/>
-                    </svg>
-                  </div>
-                  <div className="min-w-0">
-                    <p className="text-sm font-bold text-text-main group-hover:text-indigo-600 dark:group-hover:text-indigo-400 transition-colors truncate mb-1">{e.topic}</p>
-                    <div className="flex items-center gap-2 text-[11px] text-muted font-medium">
-                      <span className="px-1.5 py-0.5 bg-main rounded border border-border-main">{e.speaker || 'TBA'}</span>
-                      <span className="opacity-40">•</span>
-                      <span>{e.venue || 'TBA'}</span>
-                    </div>
-                  </div>
-                </div>
-                <div className="flex items-center gap-8 shrink-0 ml-6">
-                  <div className="text-right hidden sm:block">
-                    <p className="text-xs font-bold text-text-main tracking-tight">{e.date}</p>
-                    <p className="text-[10px] text-muted mt-0.5 font-semibold uppercase tracking-tighter">{e.time || 'Schedule TBA'}</p>
-                  </div>
-                  <span className="badge border border-indigo-200 dark:border-indigo-500/30 bg-indigo-50/50 dark:bg-indigo-500/5 text-indigo-600 dark:text-indigo-400 !px-3 !py-1 text-[10px] font-black uppercase tracking-widest hidden lg:block">
-                    {e.department || 'General'}
-                  </span>
-                </div>
+        {/* Scheduled Colloquiums */}
+        <div className="lg:col-span-5 card p-6 flex flex-col">
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-purple-100 dark:bg-purple-900/40 text-[#7138E8] dark:text-purple-300 flex items-center justify-center">
+                <CalendarDays className="w-5 h-5" />
               </div>
-            ))}
+              <div>
+                <h2 className="text-base font-bold text-text-main">Scheduled Colloquiums</h2>
+                <p className="text-xs text-muted">Upcoming campus sessions</p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setPage('events')}
+              className="inline-flex items-center gap-1 text-xs font-bold text-[#7138E8] hover:text-[#321078] dark:text-purple-300 dark:hover:text-white transition-colors"
+            >
+              <span>View All</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
           </div>
-        ) }
-      </div>
+
+          {loading ? (
+            <div className="space-y-3 flex-1">
+              {[1, 2, 3].map((i) => (
+                <div key={i} className="p-3.5 rounded-2xl border border-main flex items-center gap-3">
+                  <Skeleton className="w-11 h-11 shrink-0" type="rect" />
+                  <div className="flex-1 space-y-2">
+                    <Skeleton className="h-3.5 w-3/4" />
+                    <Skeleton className="h-3 w-1/2" />
+                  </div>
+                </div>
+              ))}
+            </div>
+          ) : upcomingEvents.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center py-10 text-center">
+              <div className="w-12 h-12 rounded-2xl bg-main border border-main flex items-center justify-center text-muted mb-3">
+                <CalendarDays className="w-6 h-6 opacity-60" />
+              </div>
+              <p className="text-sm font-bold text-text-main">No Upcoming Colloquiums</p>
+              <p className="text-xs text-muted mt-1 max-w-xs">
+                Upload a notice or circular to schedule upcoming campus events.
+              </p>
+            </div>
+          ) : (
+            <div className="space-y-3 flex-1">
+              {upcomingEvents.slice(0, 4).map((ev) => {
+                const thisWeek = isThisWeekEvent(ev.date);
+                return (
+                  <div
+                    key={ev.id || `${ev.topic}-${ev.date}`}
+                    className="p-3.5 rounded-2xl bg-main/60 hover:bg-main border border-main transition-all flex items-start justify-between gap-3 group"
+                  >
+                    <div className="flex items-start gap-3 min-w-0">
+                      <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#321078] to-[#7138E8] text-white flex items-center justify-center shrink-0 text-xs font-extrabold shadow-sm">
+                        {(ev.department || 'NM').slice(0, 2).toUpperCase()}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-bold text-text-main truncate group-hover:text-[#7138E8] transition-colors">
+                          {ev.topic}
+                        </p>
+                        <p className="text-xs text-muted mt-0.5 truncate">
+                          {ev.date} · {ev.time || 'Time TBA'}
+                        </p>
+                        <div className="flex items-center gap-1.5 text-[11px] text-muted mt-1 truncate">
+                          <MapPin className="w-3 h-3 shrink-0 text-[#7138E8]" />
+                          <span className="truncate">{ev.venue || 'Venue TBA'}</span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <span
+                      className={`badge shrink-0 ${
+                        thisWeek
+                          ? 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'
+                          : 'badge-green'
+                      }`}
+                    >
+                      {thisWeek ? 'This Week' : 'Upcoming'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      </section>
     </div>
   );
 }
