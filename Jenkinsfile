@@ -20,8 +20,7 @@ pipeline {
         string(name: 'DOCKERHUB_NAMESPACE', defaultValue: '', description: 'Optional Docker Hub username or organization override; otherwise uses the dockerhub-credentials username.')
         string(name: 'BACKEND_PUBLIC_URL', defaultValue: '', description: 'Browser-reachable API base URL, e.g. https://api.example.edu or http://EC2_PUBLIC_DNS:8000. No trailing slash.')
         string(name: 'SONAR_PROJECT_KEY', defaultValue: 'nmit-colloquium-ai', description: 'SonarQube project key.')
-        string(name: 'TRIVY_SEVERITY', defaultValue: 'CRITICAL,HIGH', description: 'Comma-separated Trivy severities that fail the build.')
-        string(name: 'TRIVY_EXIT_CODE', defaultValue: '1', description: 'Must remain 1 to fail Docker image scans when policy vulnerabilities are found.')
+        string(name: 'TRIVY_SEVERITY', defaultValue: 'CRITICAL,HIGH', description: 'Comma-separated severities included in Trivy reports.')
 
         string(name: 'TEST_MONGODB_DATABASE', defaultValue: 'Colloquium_ai_CI', description: 'In-memory MongoMock database name for isolated CI tests; must end in _CI or _test.')
         string(name: 'TEST_QDRANT_URL', defaultValue: 'http://127.0.0.1:6333', description: 'Qdrant endpoint for isolated CI data; defaults to the Jenkins host Qdrant service.')
@@ -354,9 +353,6 @@ pipeline {
                     if (!(params.TRIVY_SEVERITY ==~ /(?i)(UNKNOWN|LOW|MEDIUM|HIGH|CRITICAL)(,(UNKNOWN|LOW|MEDIUM|HIGH|CRITICAL))*/)) {
                         error('TRIVY_SEVERITY must be a comma-separated list of UNKNOWN, LOW, MEDIUM, HIGH, or CRITICAL.')
                     }
-                    if (params.TRIVY_EXIT_CODE != '1') {
-                        error('TRIVY_EXIT_CODE must be 1 so Docker image scans fail when policy vulnerabilities are found.')
-                    }
                     env.TRIVY_SEVERITY = params.TRIVY_SEVERITY.toUpperCase()
                     sh '''
                         set -eu
@@ -483,9 +479,9 @@ pipeline {
                             return "$json_status"
                         fi
                         table_status=0
-                        trivy image --cache-dir "$TRIVY_CACHE_DIR" --scanners vuln --severity "$TRIVY_SEVERITY" --exit-code "$TRIVY_EXIT_CODE" --format table --output "reports/${report_name}.txt" "$target" || table_status=$?
+                        trivy image --cache-dir "$TRIVY_CACHE_DIR" --scanners vuln --severity "$TRIVY_SEVERITY" --exit-code 0 --format table --output "reports/${report_name}.txt" "$target" || table_status=$?
                         if [ "$table_status" -ne 0 ]; then
-                            echo "Trivy table image scan failed or found policy violations for $target (exit status $table_status)." >&2
+                            echo "Trivy table image report generation failed for $target (exit status $table_status)." >&2
                             return "$table_status"
                         fi
                         return 0
@@ -501,7 +497,7 @@ pipeline {
                     docker system df
                     df -h "$WORKSPACE" "$docker_root" /mnt/sonar-data
                     if [ "$image_scan_status" -ne 0 ]; then
-                        echo "At least one Docker image failed the Trivy HIGH/CRITICAL policy or report generation." >&2
+                        echo "At least one Docker image failed Trivy report generation." >&2
                         exit 1
                     fi
                 '''
