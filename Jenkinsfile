@@ -449,12 +449,29 @@ pipeline {
                         docker system df || true
                         exit 1
                     fi
+                    echo "Docker build working directory:"
+                    pwd
+                    ls -la
+                    APP_DIR="$WORKSPACE"
+                    if [ ! -f "$APP_DIR/backend/Dockerfile" ]; then
+                        dockerfile_path=$(find "$WORKSPACE" -maxdepth 5 -type f -path '*/backend/Dockerfile' -print -quit)
+                        if [ -z "$dockerfile_path" ]; then
+                            echo "Could not find backend/Dockerfile under the Jenkins workspace: $WORKSPACE" >&2
+                            exit 1
+                        fi
+                        APP_DIR="${dockerfile_path%/backend/Dockerfile}"
+                    fi
+                    if [ ! -f "$APP_DIR/frontend/admin/Dockerfile" ] || [ ! -f "$APP_DIR/frontend/users/Dockerfile" ]; then
+                        echo "Resolved application directory is missing a frontend Dockerfile: $APP_DIR" >&2
+                        exit 1
+                    fi
+                    echo "Resolved application directory: $APP_DIR"
                     echo "Docker storage usage before build:"
                     df -h "$WORKSPACE" "$docker_root" /mnt/sonar-data
                     docker system df
-                    docker build -f backend/Dockerfile -t "$BACKEND_IMAGE:$IMAGE_TAG" backend
-                    docker build -f frontend/admin/Dockerfile -t "$ADMIN_IMAGE:$IMAGE_TAG" frontend/admin
-                    docker build -f frontend/users/Dockerfile -t "$USERS_IMAGE:$IMAGE_TAG" frontend/users
+                    docker build -f "$APP_DIR/backend/Dockerfile" -t "$BACKEND_IMAGE:$IMAGE_TAG" "$APP_DIR/backend"
+                    docker build -f "$APP_DIR/frontend/admin/Dockerfile" -t "$ADMIN_IMAGE:$IMAGE_TAG" "$APP_DIR/frontend/admin"
+                    docker build -f "$APP_DIR/frontend/users/Dockerfile" -t "$USERS_IMAGE:$IMAGE_TAG" "$APP_DIR/frontend/users"
 
                     scan_report() {
                         target="$1"
