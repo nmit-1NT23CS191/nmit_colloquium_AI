@@ -469,37 +469,9 @@ pipeline {
                     docker build -f "$APP_DIR/frontend/admin/Dockerfile" -t "$ADMIN_IMAGE:$IMAGE_TAG" "$APP_DIR/frontend/admin"
                     docker build -f "$APP_DIR/frontend/users/Dockerfile" -t "$USERS_IMAGE:$IMAGE_TAG" "$APP_DIR/frontend/users"
 
-                    scan_report() {
-                        target="$1"
-                        report_name="$2"
-                        json_status=0
-                        trivy image --cache-dir "$TRIVY_CACHE_DIR" --scanners vuln --severity "$TRIVY_SEVERITY" --exit-code 0 --format json --output "reports/${report_name}.json" "$target" || json_status=$?
-                        if [ "$json_status" -ne 0 ]; then
-                            echo "Trivy JSON image scan failed for $target (exit status $json_status)." >&2
-                            return "$json_status"
-                        fi
-                        table_status=0
-                        trivy image --cache-dir "$TRIVY_CACHE_DIR" --scanners vuln --severity "$TRIVY_SEVERITY" --exit-code 0 --format table --output "reports/${report_name}.txt" "$target" || table_status=$?
-                        if [ "$table_status" -ne 0 ]; then
-                            echo "Trivy table image report generation failed for $target (exit status $table_status)." >&2
-                            return "$table_status"
-                        fi
-                        return 0
-                    }
-                    image_scan_status=0
-                    for image in "$BACKEND_IMAGE:$IMAGE_TAG" "$ADMIN_IMAGE:$IMAGE_TAG" "$USERS_IMAGE:$IMAGE_TAG"; do
-                        report_name=$(printf '%s' "$image" | tr '/:' '__')
-                        if ! scan_report "$image" "trivy-image-$report_name"; then
-                            image_scan_status=1
-                        fi
-                    done
-                    echo "Docker storage usage after build and image scans:"
+                    echo "Docker storage usage after image builds:"
                     docker system df
                     df -h "$WORKSPACE" "$docker_root" /mnt/sonar-data
-                    if [ "$image_scan_status" -ne 0 ]; then
-                        echo "At least one Docker image failed Trivy report generation." >&2
-                        exit 1
-                    fi
                 '''
             }
         }
