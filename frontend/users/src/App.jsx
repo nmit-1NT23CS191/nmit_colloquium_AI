@@ -200,7 +200,7 @@ export default function App() {
                         NMIT Campus Portal
                       </span>
                       <h1 className="text-2xl sm:text-3xl lg:text-[34px] font-extrabold tracking-tight text-slate-900 leading-tight">
-                        Welcome to <span className="text-violet-700">NMIT Colloquium AI</span>
+                        Welcome to <span className="text-violet-700">NMIT SparQ AI</span>
                       </h1>
                       <p className="text-sm sm:text-base text-slate-600 font-medium mt-2 max-w-xl">
                         Discover, Register and Explore Campus Events
@@ -362,7 +362,7 @@ export default function App() {
                     NM
                   </div>
                   <div>
-                    <h2 className="text-lg font-extrabold text-slate-900">NMIT Colloquium Explorer</h2>
+                    <h2 className="text-lg font-extrabold text-slate-900">NMIT SparQ AI Explorer</h2>
                     <p className="text-sm text-slate-500">Nitte Meenakshi Institute of Technology, Bengaluru</p>
                   </div>
                 </div>

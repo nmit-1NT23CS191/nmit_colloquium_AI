@@ -84,7 +84,7 @@ export default function Sidebar({
               </div>
               <div>
                 <p className="text-sm font-extrabold leading-tight tracking-tight text-white">NMIT</p>
-                <p className="text-xs font-semibold text-violet-200/90 leading-tight">Colloquium AI</p>
+                <p className="text-xs font-semibold text-violet-200/90 leading-tight">SparQ AI</p>
               </div>
             </button>
 

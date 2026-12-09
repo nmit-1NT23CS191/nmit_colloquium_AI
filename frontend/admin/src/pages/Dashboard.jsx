@@ -396,13 +396,13 @@ export default function Dashboard({ setPage }) {
           <div className="md:col-span-7 p-6 sm:p-8 lg:px-10 lg:py-8 relative z-10">
             <span className="inline-flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider px-3 py-1 rounded-full bg-white/15 text-purple-100 border border-white/20 mb-3">
               <Sparkles className="w-3.5 h-3.5" />
-              NMIT Colloquium Admin
+              NMIT SparQ AI Admin
             </span>
             <h1 className="text-2xl sm:text-3xl font-extrabold tracking-tight leading-tight">
               Welcome Back, Admin! 👋
             </h1>
             <p className="text-sm sm:text-base text-purple-100/90 mt-2 max-w-xl">
-              Manage NMIT Colloquium AI events, documents and campus knowledge.
+              Manage NMIT SparQ AI events, documents and campus knowledge.
             </p>
             <div className="mt-5 flex flex-wrap items-center gap-3">
               <button

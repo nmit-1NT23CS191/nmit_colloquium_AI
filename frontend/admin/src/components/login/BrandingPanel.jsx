@@ -30,7 +30,7 @@ export default function BrandingPanel() {
           <h1 className="text-3xl sm:text-[34px] font-extrabold tracking-tight text-white leading-tight drop-shadow-sm">
             NMIT{' '}
             <span className="bg-gradient-to-r from-[#DFD5FF] via-[#C3AEFF] to-[#A485FF] bg-clip-text text-transparent">
-              Colloquium AI
+              SparQ AI
             </span>
           </h1>
           <p className="text-[15px] sm:text-[17px] font-medium text-white/95 mt-1.5">

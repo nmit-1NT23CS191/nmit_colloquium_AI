@@ -47,12 +47,12 @@ const QUICK_LINKS = [
 
 const MODAL_CONTENT = {
   about: {
-    title: 'About NMIT Colloquium AI',
+    title: 'About NMIT SparQ AI',
     subtitle: 'Nitte Meenakshi Institute of Technology (NMIT), Bengaluru',
     body: (
       <div className="space-y-3 text-sm text-slate-600 leading-relaxed">
         <p>
-          <strong className="text-[#1E1248]">NMIT Colloquium AI</strong> is an AI-enabled centralized
+          <strong className="text-[#1E1248]">NMIT SparQ AI</strong> is an AI-enabled centralized
           campus event intelligence and management system built for{' '}
           <strong className="text-[#1E1248]">Nitte Meenakshi Institute of Technology</strong>.
         </p>
@@ -128,7 +128,7 @@ const MODAL_CONTENT = {
     body: (
       <div className="space-y-3 text-sm text-slate-600 leading-relaxed">
         <p>
-          NMIT Colloquium AI processes official institutional credentials strictly for role-based
+          NMIT SparQ AI processes official institutional credentials strictly for role-based
           authentication (<code className="text-xs bg-purple-50 px-1.5 py-0.5 rounded text-[#321078]">super-admin</code>,{' '}
           <code className="text-xs bg-purple-50 px-1.5 py-0.5 rounded text-[#321078]">admin</code>, and{' '}
           <code className="text-xs bg-purple-50 px-1.5 py-0.5 rounded text-[#321078]">user</code>) and audit logging.
@@ -147,7 +147,7 @@ const MODAL_CONTENT = {
     body: (
       <div className="space-y-3 text-sm text-slate-600 leading-relaxed">
         <p>
-          Event schedules, speaker profiles, and venue announcements displayed in NMIT Colloquium AI
+          Event schedules, speaker profiles, and venue announcements displayed in NMIT SparQ AI
           are compiled from official department circulars and notices.
         </p>
         <p>
@@ -431,7 +431,7 @@ export default function Footer({ onFocusLogin }) {
                   </h3>
                   <p className="text-xs text-slate-500 mt-0.5">
                     {isFormModal
-                      ? 'NMIT Colloquium AI Institutional Support'
+                      ? 'NMIT SparQ AI Institutional Support'
                       : modalInfo?.subtitle}
                   </p>
                 </div>
@@ -455,7 +455,7 @@ export default function Footer({ onFocusLogin }) {
                     <p className="text-xs leading-relaxed">{submittedNotice}</p>
                     <a
                       href={`mailto:admin@nmit.edu?subject=${encodeURIComponent(
-                        `NMIT Colloquium AI ${activeModal === 'grievances' ? 'Grievance' : 'Feedback'}`
+                        `NMIT SparQ AI ${activeModal === 'grievances' ? 'Grievance' : 'Feedback'}`
                       )}`}
                       className="inline-flex items-center gap-1 text-xs font-bold text-[#7138E8] hover:underline pt-1"
                     >

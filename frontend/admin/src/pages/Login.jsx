@@ -132,7 +132,7 @@ export default function Login({ setAuth }) {
       <main className="relative z-10 flex-1 flex items-center justify-center px-4 sm:px-6 lg:px-10 py-6 sm:py-8">
         <div className="w-full max-w-[1040px] rounded-[20px] overflow-hidden bg-white shadow-[0_28px_70px_-18px_rgba(50,16,120,0.28)] border border-white/80 flex flex-col lg:flex-row animate-slide-up">
           {/* Left Branding & Campus Image Section (60%) */}
-          <section aria-label="NMIT Colloquium AI Overview" className="w-full lg:w-[60%]">
+          <section aria-label="NMIT SparQ AI Overview" className="w-full lg:w-[60%]">
             <BrandingPanel />
           </section>
 
