@@ -36,12 +36,12 @@ from src.services.extractor import extract_event
 from src.services.embedding_service import generate_embedding, validate_embedding, EMBEDDING_DIMENSION
 from src.services.chunking_service import create_chunks_from_pages
 from src.services.qdrant_service import qdrant_service
-from src.services.docx_processor import extract_text_from_docx
+from src.services.docx_processor import extract_text_from_docx, configure_tesseract
 
 from bson import ObjectId
 
-# Tesseract command location
-pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+# Configure Tesseract binary cross-platform (Linux/Docker PATH or Windows install)
+configure_tesseract()
 
 
 def sanitize_mongo_doc(doc: Any) -> Any:

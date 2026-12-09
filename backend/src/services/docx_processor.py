@@ -7,7 +7,25 @@ import shutil
 import uuid
 from PIL import Image
 
-pytesseract.pytesseract.tesseract_cmd = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+def configure_tesseract() -> None:
+    """Resolve the Tesseract binary across Linux/Docker and Windows environments."""
+    env_cmd = os.getenv("TESSERACT_CMD")
+    if env_cmd:
+        pytesseract.pytesseract.tesseract_cmd = env_cmd
+        return
+
+    path_cmd = shutil.which("tesseract")
+    if path_cmd:
+        pytesseract.pytesseract.tesseract_cmd = path_cmd
+        return
+
+    if os.name == "nt":
+        win_default = r"C:\Program Files\Tesseract-OCR\tesseract.exe"
+        if os.path.exists(win_default):
+            pytesseract.pytesseract.tesseract_cmd = win_default
+
+
+configure_tesseract()
 
 def preprocess_image(pil_image):
     # Convert PIL → OpenCV

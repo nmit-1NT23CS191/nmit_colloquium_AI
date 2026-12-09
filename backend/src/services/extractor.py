@@ -190,8 +190,12 @@ import re
 import json
 import os
 import requests
+from dotenv import load_dotenv
 
-OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "llama3:latest")
+load_dotenv()
+
+OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434").rstrip("/")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:1.5b")
 
 
 def clean_text(text):
@@ -283,23 +287,32 @@ def extract_event(text):
 
     result["topic"] = find(r"Topic[:\-]?\s*\"?(.*?)\"?\s*(Date|Time|Speaker|Venue)")
 
-    result["speaker"] = find(r"(Dr\.|Mr\.|Mrs\.)\s+[A-Za-z]+\s*[A-Za-z]*")
+    result["speaker"] = find(r"((?:Dr\.|Mr\.|Mrs\.|Prof\.|Ms\.)\s+[A-Za-z]+(?:\s+(?:[A-Za-z]\.|[A-Za-z]+)){0,3})")
 
-    result["department"] = find(r"Department of ([A-Za-z\s&]+)")
+    result["department"] = find(
+        r"(?:Department|Dept\.?)\s+of\s+([A-Za-z\s&]+?)(?=\s+(?:Date|Time|Venue|Topic|Speaker|Abstract|invites|presents|NMIT)\b|[,.\d\n]|$)"
+    )
     if result["department"]:
         if "computer science" in result["department"].lower():
             result["department"] = "Department of Computer Science and Engineering"
 
     # result["date"] = find(r"(\d{2}[-/]\d{2}[-/]\d{4})")
     # 🔥 PRIORITY: Date label
-    result["date"] = find(r"Date[:=\s]*([0-9]{2}[-/][0-9]{2}[-/][0-9]{4})")
+    result["date"] = find(r"Date[:=\s]*([0-9]{2}[-/][0-9]{2}[-/][0-9]{4}|[0-9]{4}[-/][0-9]{2}[-/][0-9]{2})")
 
 # 🔥 fallback
     if not result["date"]:
-        result["date"] = find(r"(\d{2}[-/]\d{2}[-/]\d{4})")
+        result["date"] = find(r"(\d{2}[-/]\d{2}[-/]\d{4}|\d{4}[-/]\d{2}[-/]\d{2})")
 
     if not result["date"]:
-        result["date"] = find(r"(January|February|March|April|May|June|July|August|September|October|November|December \d{1,2}, \d{4})")
+        result["date"] = find(
+            r"((?:January|February|March|April|May|June|July|August|September|October|November|December)\s+\d{1,2},?\s+\d{4})"
+        )
+
+    if not result["date"]:
+        result["date"] = find(
+            r"(\d{1,2}\s+(?:January|February|March|April|May|June|July|August|September|October|November|December),?\s+\d{4})"
+        )
 
     result["time"] = find(r"(\d{1,2}:\d{2}\s*(AM|PM)\s*(to|–|-)\s*\d{1,2}:\d{2}\s*(AM|PM))")
 
@@ -370,7 +383,7 @@ Text:
 """
 
         response = requests.post(
-            "http://localhost:11434/api/chat",
+            f"{OLLAMA_BASE_URL}/api/chat",
             json={
                 "model": OLLAMA_MODEL,
                 "messages": [{"role": "user", "content": prompt}],
@@ -395,7 +408,7 @@ Text:
                 result[key] = ai_result[key]
 
     except Exception as e:
-        print("AI extraction failed:", e)
+        print(f"AI extraction failed ({OLLAMA_BASE_URL}, model={OLLAMA_MODEL}): {e}")
 
     # =========================
     # 🔥 4. FINAL CLEAN OUTPUT
